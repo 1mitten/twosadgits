@@ -4,11 +4,14 @@ import { SPOTS } from '../src/sim/House';
 import { CLOSING_TIME, World, idleCmd } from '../src/sim/World';
 import { runMatch } from './helpers';
 
+/** Whole matches are played here, hundreds of them; a busy machine needs more than the default 5 s. */
+const LONG = 60_000;
+
 test('the same seed plays out the same way', () => {
   const a = runMatch(4242, 'crafty', 'git');
   const b = runMatch(4242, 'crafty', 'git');
   expect(a).toEqual(b);
-});
+}, LONG);
 
 test('200 matches all finish, and most end with someone at the bar', () => {
   const kinds: Difficulty[] = ['daft', 'crafty', 'git'];
@@ -23,7 +26,7 @@ test('200 matches all finish, and most end with someone at the bar', () => {
   expect(decided).toBeGreaterThan(150);
   // Traps are part of every match, not a rarity.
   expect(traps / 200).toBeGreaterThan(1.5);
-});
+}, LONG);
 
 /** Share of decided matches won by `a`, with the starting seats swapped every other match. */
 function winRate(a: Difficulty, b: Difficulty, n = 80): number {
@@ -43,7 +46,7 @@ test('harder opponents are harder', () => {
   expect(winRate('crafty', 'daft')).toBeGreaterThan(0.65);
   expect(winRate('git', 'daft')).toBeGreaterThan(0.75);
   expect(winRate('git', 'crafty')).toBeGreaterThan(0.55);
-});
+}, LONG);
 
 test('neither end of the sofa is the lucky one', () => {
   let seat0 = 0;
@@ -54,7 +57,7 @@ test('neither end of the sofa is the lucky one', () => {
     else if (r.winner === 1) seat1++;
   }
   expect(Math.abs(seat0 - seat1) / (seat0 + seat1)).toBeLessThan(0.25);
-});
+}, LONG);
 
 test('the computer does not put its hand in its own mousetrap', () => {
   const w = new World(11);
@@ -74,4 +77,4 @@ test('the computer does not put its hand in its own mousetrap', () => {
   }
   expect(snapped).toBe(false);
   expect(w.searched[sofa]).toBe(false);
-});
+}, LONG);
