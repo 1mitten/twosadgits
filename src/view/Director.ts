@@ -48,6 +48,11 @@ export class Director {
   tally: [Tally, Tally] = [blank(), blank()];
   /** Which player is the person at the keyboard; -1 while the game plays itself behind the menu. */
   human = 0;
+  /**
+   * Two machines are playing this match. Freezes and slow motion then apply to every hit, seen
+   * or not, so that both machines slow down together and neither is left waiting for the other.
+   */
+  shared = false;
   /** Voice set for each player: 0 = Kev, 1 = Baz. */
   voices: [0 | 1, 0 | 1] = [0, 1];
   names: [string, string] = ['Kev', 'Baz'];
@@ -336,9 +341,11 @@ export class Director {
     if (e.stunKind === 'face' || e.stunKind === 'tumble') this.after(0.5, () => this.sfxAt(vic, 'birds', 0.8));
     if (e.stunKind === 'slip' || e.stunKind === 'trip' || e.stunKind === 'tumble' || e.stunKind === 'glued') view.dust(this.at.copy(head).setY(e.floor * STOREY + 0.1), 10);
     if (e.stunKind !== 'soaked' && e.stunKind !== 'weed') view.stars(body, e.stunKind === 'tumble' ? 16 : 9);
-    if (onScreen) {
+    if (onScreen || this.shared) {
       this.freeze = 0.07;
       this.slow(0.3, 0.45);
+    }
+    if (onScreen) {
       view.cam.addShake(e.stunKind === 'tumble' ? 1.3 : 0.8);
       view.cam.addPunch(0.07);
       view.flashWhite(0.22);

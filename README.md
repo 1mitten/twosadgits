@@ -40,6 +40,24 @@ button to creep.
 The menus work from the keyboard (`Tab` to move, `Enter` to press) or the gamepad (stick or
 d-pad to move, **A** to press).
 
+## Play a mate online
+
+Press **Play a mate online** on the menu, copy the link and send it. When your mate opens it
+and presses **I’M IN**, the match starts for both of you: you are the housemate you picked on
+the menu, they are the other one.
+
+- Nothing to install and no account: the link is the whole invitation, and it is good for one
+  visitor while your room is open.
+- After a match either of you can ask to go again; the next round starts when both have.
+- `Esc` does not stop an online match (your mate is still playing). It brings up a way out.
+- If your mate leaves or the connection drops, the computer takes their place and you can
+  finish the match.
+- A tab left in the background stops, and the other player sees "Waiting for…". Come back to
+  the tab and it picks up.
+
+Online play needs the game to be served with its relay, which `npm run dev`, `npm run preview`
+and `npm run deploy` all do. See [How online play works](#how-online-play-works).
+
 ## How it works
 
 - You play one housemate, the computer plays the other. Pick either, and pick how devious he is:
@@ -99,28 +117,72 @@ npm test
 npm run build
 ```
 
-`npm run build` writes a static site to `dist/`. `npm run deploy` publishes it to Cloudflare
-Pages (it needs `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`; see `scripts/deploy.mjs`).
+`npm run build` writes a static site to `dist/`.
+
+`npm run deploy` builds it and puts it on Cloudflare as one Worker: the site, plus the relay
+that online play needs (`server/worker.ts`, `wrangler.jsonc`). The first run signs you in
+through the browser; without a browser set `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
+The address it prints is the one to play at and to make invite links from.
+
+Any plain static host can serve `dist/` too, and the game against the computer works there.
+Playing a mate online does not: the relay has to be at the same address as the game, and it
+turns away pages from anywhere else.
+
+To play across your own network without deploying anything:
+
+```bash
+npm run build
+```
+
+```bash
+npm run preview -- --host
+```
+
+Open the network address it prints on both machines. The copy button needs https or localhost;
+elsewhere the link is selected for you to copy by hand.
 
 How the code is laid out:
 
 | Folder | What is in it |
 | --- | --- |
-| `src/sim/` | The whole game as plain logic: rules, house layout, traps, the computer opponent. No graphics, no browser, no randomness that is not seeded. Players only ever send commands, which is what will let it run on a server for online play. |
+| `src/sim/` | The whole game as plain logic: rules, house layout, traps, the computer opponent. No graphics, no browser, no randomness that is not seeded. Players only ever send commands, and the same seed and commands always give the same match, which is what online play is built on. |
 | `src/view/` | Everything you see. It reads the sim and never changes it. `env/` builds the set, `chars/` the characters, `Director.ts` handles comic timing. |
 | `src/audio/` | Sound effects, voices and the pub piano, all synthesised. |
 | `src/ui/` | Menu, HUD and result screen in HTML. |
 | `src/core/` | The game loop, input and quality settings. |
-| `tests/` | Rules tests, and two hundred computer-against-computer matches to check nobody gets stuck and the difficulty levels come out in the right order. |
+| `src/net/` | Online play: the messages, the code that keeps two machines in step, and the connection. |
+| `server/` | The relay that passes messages between two players: one for development (`devRelay.ts`, carried by the dev and preview servers) and one for Cloudflare (`worker.ts`). |
+| `tests/` | Rules tests; two hundred computer-against-computer matches to check nobody gets stuck and the difficulty levels come out in the right order; and whole matches played by two machines over a simulated bad connection. |
 
 Useful when testing: add `?debug` to the address to get the running game as `tsg` in the
 console, `?auto` to skip the menu, `?bot` to let the computer play your side too, `?seed=7` for
 the same match every time, `?speed=4` to run it fast and `?quality=low` to try a picture setting
-without saving it.
+without saving it. For online play, `?delay=30` on the host fixes the input delay (in steps)
+instead of measuring it.
+
+### How online play works
+
+Both browsers run the whole match themselves, from the same seed, and send each other nothing
+but button presses. A press is not applied straight away: it is booked for a step a few ahead
+(50 to 120 ms, set from the measured connection), so it reaches the other machine in time for
+both to apply it on the same step. Neither machine takes a step until it has both players'
+commands for it, so a slow connection shows up as a pause, never as a disagreement.
+
+Every two seconds each side sends a fingerprint of its match. If they ever differ, the host
+sends its whole match across and the guest carries on from that.
+
+The relay knows nothing about the game. A room is a host and one guest, and whatever one says is
+passed to the other. Two things follow from the design:
+
+- Both browsers hold the whole match, including traps the other player has hidden. Someone
+  determined could look. It is built for playing people you know.
+- Both players must be running the same build. If one has an old copy cached, the game says so
+  and asks both to refresh.
 
 ## Not in yet
 
-- Two people playing each other, on one machine or online. The rules are already separate from
-  the picture for this reason.
+- Two people on one machine (shared keyboard or two gamepads).
+- Rejoining an online match after a reload or a dropped connection: the computer takes over
+  instead.
 - Touch controls.
 - A few more traps: marbles, and raising the washing line to neck height.

@@ -379,6 +379,37 @@ export class World {
   }
 
   // -------------------------------------------------------------------------------------------
+  // Copying a match: two machines playing the same one need to compare notes, and now and then
+  // one of them needs to be handed the other's copy.
+  // -------------------------------------------------------------------------------------------
+
+  /** Everything that decides what happens next, as text. Events are not part of it. */
+  snapshot(): string {
+    return JSON.stringify(this, (key, value) => (key === 'events' ? undefined : value));
+  }
+
+  /** Become the match a `snapshot()` was taken from. Throws if the text is not one. */
+  restore(state: string) {
+    const o = JSON.parse(state) as Record<string, unknown>;
+    const rng = o.rng as { s?: unknown } | undefined;
+    const players = o.players as unknown[] | undefined;
+    if (!rng || typeof rng.s !== 'number' || !Array.isArray(players) || players.length !== 2 || typeof o.t !== 'number') throw new Error('not a saved match');
+    for (const list of ['items', 'traps', 'coins', 'stash', 'searched']) if (!Array.isArray(o[list])) throw new Error('not a saved match');
+    const self = this as unknown as Record<string, unknown>;
+    for (const key of Object.keys(o)) if (key !== 'rng' && key !== 'events' && key in self) self[key] = o[key];
+    this.rng.state = rng.s;
+    this.events = [];
+  }
+
+  /** A fingerprint of `snapshot()`: two copies of a match that agree give the same number. */
+  hash(): number {
+    const text = this.snapshot();
+    let h = 0x811c9dc5;
+    for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+    return h >>> 0;
+  }
+
+  // -------------------------------------------------------------------------------------------
   // Queries the view and the AI share with the rules
   // -------------------------------------------------------------------------------------------
 
