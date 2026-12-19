@@ -12,6 +12,14 @@ export default defineConfig({
     // Two players must be running the same build; this is how each side tells.
     __BUILD__: JSON.stringify(Date.now().toString(36)),
   },
+  // `npm run preview` listens on this machine's network too, so an invite link made there works
+  // for anyone on the same Wi-Fi. It only serves the built game. `npm run dev` stays on this
+  // machine unless started with `-- --host`, because the dev server also serves the source.
+  preview: {
+    host: true,
+    // `npm run share` reaches the preview server through a Cloudflare quick tunnel.
+    allowedHosts: ['.trycloudflare.com'],
+  },
   build: {
     target: 'es2022',
     chunkSizeWarningLimit: 1200,

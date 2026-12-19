@@ -7,7 +7,7 @@
  * A room is a host and at most one guest. Whatever one sends is passed to the other. That is
  * all it does: it never looks inside a message.
  */
-import type { IncomingMessage, Server as HttpServer } from 'node:http';
+import type { IncomingMessage, Server as HttpServer, ServerResponse } from 'node:http';
 import type { Duplex } from 'node:stream';
 import type { Plugin } from 'vite';
 import { WebSocketServer, type WebSocket } from 'ws';
@@ -33,7 +33,10 @@ export function attachRelay(http: HttpServer): { rooms: Map<string, Room>; close
     const code = match[1];
     const origin = req.headers.origin;
     // A page on some other site must not be able to use this relay through a visitor's browser.
-    if (!ROOM_RE.test(code) || (origin !== undefined && hostOf(origin) !== req.headers.host)) {
+    // The share tunnel's address counts as ours too, whatever Host header the tunnel passes on.
+    const tunnel = process.env.TSG_PUBLIC_URL ? hostOf(process.env.TSG_PUBLIC_URL) : null;
+    const from = origin === undefined ? undefined : hostOf(origin);
+    if (!ROOM_RE.test(code) || (from !== undefined && from !== req.headers.host && (tunnel === null || from !== tunnel))) {
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       return;
     }
@@ -86,14 +89,70 @@ function hostOf(origin: string): string | null {
   }
 }
 
+/**
+ * Where another machine could open this game. A page at `localhost` asks for this so that its
+ * invite link leads here instead of back to the friend's own computer.
+ */
+export interface Where {
+  /** A public https address for this server (`npm run share` sets one), if there is one. */
+  public: string | null;
+  /** Addresses on this machine's own networks, the likeliest first. */
+  network: string[];
+}
+
+/** Home and office networks first; whatever else a machine has (Docker, VPNs) after them. */
+const LIKELY = [/^192\.168\./, /^10\./, /^172\.(1[6-9]|2\d|3[01])\./];
+
+function originOf(url: string): string | null {
+  try {
+    const u = new URL(url);
+    return u.protocol === 'http:' || u.protocol === 'https:' ? u.origin : null;
+  } catch {
+    return null;
+  }
+}
+
+export function whereAnswer(network: readonly string[], publicUrl: string | undefined): Where {
+  const rank = (origin: string) => {
+    const host = new URL(origin).hostname;
+    const i = LIKELY.findIndex((re) => re.test(host));
+    return i < 0 ? LIKELY.length : i;
+  };
+  const origins = [...new Set(network.map(originOf).filter((o): o is string => o !== null))];
+  return {
+    public: publicUrl ? originOf(publicUrl) : null,
+    network: origins.sort((a, b) => rank(a) - rank(b)),
+  };
+}
+
+/**
+ * Answers `GET …/relay/where`. No CORS header, so only this game's own pages can read it: other
+ * sites a visitor has open cannot learn the addresses of their network.
+ */
+export function whereMiddleware(where: () => Where) {
+  return (req: IncomingMessage, res: ServerResponse, next: () => void) => {
+    const path = new URL(req.url ?? '/', 'http://relay.invalid').pathname;
+    if (req.method !== 'GET' || !path.endsWith('/relay/where')) {
+      next();
+      return;
+    }
+    res.statusCode = 200;
+    res.setHeader('Content-Type', 'application/json');
+    res.setHeader('Cache-Control', 'no-store');
+    res.end(JSON.stringify(where()));
+  };
+}
+
 /** Vite plugin: the relay rides along with the dev server and the preview server. */
 export function relayPlugin(): Plugin {
   return {
     name: 'two-sad-gits-relay',
     configureServer(server) {
+      server.middlewares.use(whereMiddleware(() => whereAnswer(server.resolvedUrls?.network ?? [], process.env.TSG_PUBLIC_URL)));
       if (server.httpServer) attachRelay(server.httpServer as HttpServer);
     },
     configurePreviewServer(server) {
+      server.middlewares.use(whereMiddleware(() => whereAnswer(server.resolvedUrls?.network ?? [], process.env.TSG_PUBLIC_URL)));
       attachRelay(server.httpServer as HttpServer);
     },
   };
