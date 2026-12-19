@@ -344,3 +344,36 @@ describe('the computer player and the new ways round', () => {
     expect(tipped).toBe(true);
   });
 });
+
+describe('copying a match with the new things going on', () => {
+  test('a copy taken halfway up the pipe, mid-ride, with the phone ringing and the water off, carries on the same', () => {
+    const w = quiet(8);
+    const [a, b] = w.players;
+    (w.timetable as { phone: number; cut: number; post: [number, number] }).phone = 0.2;
+    (w.timetable as { cut: number }).cut = 3;
+    (w.timetable as { post: [number, number] }).post = [2, 9999];
+    w.waterOff = true;
+    place(a, PIPE.x0);
+    place(b, fx('trolley').x);
+    run(w, 1.2, { vert: 1 }, { interact: true });
+    expect(a.where).toBe('p');
+    expect(b.riding).toBe(true);
+    expect(w.phoneRing).toBeGreaterThan(0);
+
+    const copy = new World(999);
+    copy.restore(w.snapshot());
+    expect(copy.hash()).toBe(w.hash());
+    expect(copy.players[0].climb).toBeCloseTo(a.climb);
+    expect(copy.timetable).toEqual(w.timetable);
+    for (let i = 0; i < 60 * 8; i++) {
+      const cmds = [{ ...idleCmd(), vert: 1, move: i > 200 ? 1 : 0 }, { ...idleCmd(), move: i > 300 ? -1 : 0 }] as [ReturnType<typeof idleCmd>, ReturnType<typeof idleCmd>];
+      w.step(cmds);
+      copy.step(cmds);
+      w.events = [];
+      copy.events = [];
+    }
+    expect(copy.hash()).toBe(w.hash());
+    expect(a.where).toBe('u');
+    expect(w.lightsOut).toBeGreaterThan(0);
+  });
+});

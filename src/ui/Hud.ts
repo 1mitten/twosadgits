@@ -35,6 +35,8 @@ interface CardRefs {
 
 export interface MenuActions {
   start(): void;
+  /** Open a room and get a link to send. */
+  online(): void;
   change(o: Options, reload: boolean): void;
   unlock(): void;
 }
@@ -44,7 +46,43 @@ export interface EndInfo {
   line: string;
   rows: [string, string, string][];
   names: [string, string];
+  /** What the main button says, if not GO AGAIN. */
+  againLabel?: string;
+  /** The main button is there but cannot be pressed (waiting on the other player). */
+  againOff?: boolean;
+  /** A line under the table: what the other player is up to. */
+  note?: string;
 }
+
+/** The screen shown while an online match is being arranged. */
+export interface LobbyView {
+  title: string;
+  strap: string;
+  /** An invite link, shown with a button that copies it. */
+  link?: string;
+  /** Something wrong with the link, said under it. */
+  warning?: string;
+  status: string;
+  /** Still going on: the status gets moving dots. */
+  busy?: boolean;
+  /** Show the keys, for someone who has come straight in by a link. */
+  keys?: boolean;
+  buttons: { label: string; quiet?: boolean; fn(): void }[];
+}
+
+const KEY_ROWS: [string, string][] = [
+  ['A D', 'Move'],
+  ['W S', 'Stairs, cellar, drainpipe'],
+  ['E', 'Search, pick up, use, disarm'],
+  ['Space', 'Set the thing you are holding'],
+  ['Shift', 'Creep'],
+  ['F', 'Shove'],
+  ['Q', 'Drop'],
+  ['Tab', 'Look at the whole house'],
+  ['Esc', 'Pause'],
+];
+
+const keysHtml = () => KEY_ROWS.map(([k, t]) => `<div>${k.split(' ').map((x) => `<kbd>${x}</kbd>`).join('')}${t}</div>`).join('');
 
 const KEYS = { interact: 'E', use: 'Space', drop: 'Q', shove: 'F', up: 'W', down: 'S' };
 const PAD = { interact: 'A', use: 'X', drop: 'B', shove: 'Y', up: '↑', down: '↓' };
@@ -77,6 +115,8 @@ export class Hud {
   private cam: HTMLDivElement;
   private fadeBox: HTMLDivElement;
   private menu: HTMLDivElement;
+  private lobby: HTMLDivElement;
+  private waitBox: HTMLDivElement;
   private pause: HTMLDivElement;
   private end: HTMLDivElement;
   private pops: Pop[] = [];
@@ -113,12 +153,15 @@ export class Hud {
     this.fadeBox = el('div', 'fade');
     hud.append(this.cards[0].root, this.cards[1].root, clock, hand, this.prompts, this.feedBox, this.arrow);
     // These sit outside the HUD group so they still show when it is faded out for an ending.
-    root.append(this.popBox, this.bars, this.cam, this.bannerBox, this.fadeBox);
+    this.waitBox = el('div', 'wait hidden');
+    this.waitBox.setAttribute('role', 'status');
+    root.append(this.popBox, this.bars, this.cam, this.bannerBox, this.waitBox, this.fadeBox);
 
     this.menu = el('div', 'screen hidden');
+    this.lobby = el('div', 'screen hidden');
     this.pause = el('div', 'screen hidden');
     this.end = el('div', 'screen end hidden');
-    root.append(this.menu, this.pause, this.end);
+    root.append(this.menu, this.lobby, this.pause, this.end);
   }
 
   private card(cls: string): CardRefs {
@@ -326,6 +369,7 @@ export class Hud {
     this.bannerBox.className = 'banner';
     this.letterbox(false);
     this.trapCam(false);
+    this.waiting(null);
     this.promptKey = '';
     this.prompts.textContent = '';
     this.cards.forEach((c) => (c.shown = -1));
@@ -335,7 +379,7 @@ export class Hud {
 
   /** The buttons of whichever screen is up, in reading order. */
   private screenButtons(): HTMLButtonElement[] {
-    for (const s of [this.pause, this.end, this.menu]) {
+    for (const s of [this.pause, this.end, this.lobby, this.menu]) {
       if (!s.classList.contains('hidden')) return [...s.querySelectorAll('button')];
     }
     return [];
@@ -432,25 +476,7 @@ export class Hud {
       ),
     );
     p.appendChild(el('h3', '', 'Keys'));
-    p.appendChild(
-      el(
-        'div',
-        'keys',
-        [
-          ['A D', 'Move'],
-          ['W S', 'Stairs, cellar, drainpipe'],
-          ['E', 'Search, pick up, use, disarm'],
-          ['Space', 'Set the thing you are holding'],
-          ['Shift', 'Creep'],
-          ['F', 'Shove'],
-          ['Q', 'Drop'],
-          ['Tab', 'Look at the whole house'],
-          ['Esc', 'Pause'],
-        ]
-          .map(([k, t]) => `<div>${k.split(' ').map((x) => `<kbd>${x}</kbd>`).join('')}${t}</div>`)
-          .join(''),
-      ),
-    );
+    p.appendChild(el('div', 'keys', keysHtml()));
 
     group<QualityName>(
       'Picture',
@@ -465,13 +491,19 @@ export class Hud {
       act.unlock();
       act.start();
     });
+    const mate = el('button', 'go quiet', 'Play a mate online');
+    mate.type = 'button';
+    mate.addEventListener('click', () => {
+      act.unlock();
+      act.online();
+    });
     const mute = el('button', 'go quiet', o.mute ? 'Sound: off' : 'Sound: on');
     mute.type = 'button';
     mute.addEventListener('click', () => {
       act.unlock();
       act.change({ ...o, mute: !o.mute }, false);
     });
-    foot.append(go, mute);
+    foot.append(go, mate, mute);
     p.appendChild(el('div', 'note', `${models} · A gamepad works too.`));
     p.appendChild(foot);
     m.appendChild(p);
@@ -484,14 +516,95 @@ export class Hud {
     this.menu.classList.add('hidden');
   }
 
-  showPause(resume: () => void, restart: () => void, quit: () => void) {
+  /** Arranging an online match: the link to send, or how the knock on the door is going. */
+  showLobby(v: LobbyView) {
+    const s = this.lobby;
+    const was = s.classList.contains('hidden') ? -1 : [...s.querySelectorAll('button')].indexOf(document.activeElement as HTMLButtonElement);
+    const sameButtons = was >= 0 && s.querySelectorAll('button').length === v.buttons.length + (v.link ? 1 : 0);
+    s.textContent = '';
+    s.classList.remove('hidden');
+    const p = el('div', 'panel');
+    p.setAttribute('role', 'dialog');
+    const h = el('h2');
+    h.textContent = v.title;
+    const strap = el('div', 'strap');
+    strap.textContent = v.strap;
+    p.append(h, strap);
+    let first: HTMLButtonElement | null = null;
+    if (v.link) {
+      const row = el('div', 'invite');
+      const box = el('input');
+      box.type = 'text';
+      box.readOnly = true;
+      box.value = v.link;
+      box.setAttribute('aria-label', 'Invite link');
+      box.addEventListener('focus', () => box.select());
+      const copy = el('button', 'go', 'COPY THE LINK');
+      copy.type = 'button';
+      copy.addEventListener('click', () => {
+        const done = (ok: boolean) => {
+          copy.textContent = ok ? 'COPIED' : 'SELECT IT AND COPY';
+          if (!ok) box.focus();
+        };
+        // The clipboard is only there on https and localhost; elsewhere the box is selected to copy by hand.
+        if (navigator.clipboard?.writeText) navigator.clipboard.writeText(v.link as string).then(() => done(true), () => done(false));
+        else done(false);
+      });
+      row.append(box, copy);
+      p.appendChild(row);
+      first = copy;
+      if (v.warning) {
+        const warn = el('div', 'warn');
+        warn.textContent = v.warning;
+        p.appendChild(warn);
+      }
+    }
+    const status = el('div', `status${v.busy ? ' busy' : ''}`);
+    status.setAttribute('role', 'status');
+    status.textContent = v.status;
+    p.appendChild(status);
+    if (v.keys) {
+      p.appendChild(el('h3', '', 'Keys'));
+      p.appendChild(el('div', 'keys', keysHtml()));
+      p.appendChild(el('div', 'note', 'Find £5.80, get to the pub first. Search what twinkles, set traps, creep to spot his.'));
+    }
+    for (const b of v.buttons) {
+      const btn = el('button', b.quiet ? 'go quiet' : 'go');
+      btn.type = 'button';
+      btn.textContent = b.label;
+      btn.addEventListener('click', b.fn);
+      p.appendChild(btn);
+      // The highlight starts on the copy button if there is one, else the main button, else whatever there is.
+      if (!first || (!v.link && !b.quiet && first.classList.contains('quiet'))) first = btn;
+    }
+    s.appendChild(p);
+    const again = sameButtons ? s.querySelectorAll('button')[was] : null;
+    (again ?? first)?.focus({ preventScroll: true });
+  }
+
+  hideLobby() {
+    this.lobby.classList.add('hidden');
+  }
+
+  /** A small notice while the match is held up waiting for the other player; null takes it away. */
+  waiting(text: string | null) {
+    if (text === null) {
+      this.waitBox.classList.add('hidden');
+      return;
+    }
+    if (this.waitBox.textContent !== text) this.waitBox.textContent = text;
+    this.waitBox.classList.remove('hidden');
+  }
+
+  /** `restart` is null in an online match, where the match carries on behind the screen. */
+  showPause(resume: () => void, restart: (() => void) | null, quit: () => void) {
     const s = this.pause;
     s.textContent = '';
     s.classList.remove('hidden');
     const p = el('div', 'panel');
     p.setAttribute('role', 'dialog');
     p.appendChild(el('h2', '', 'HANG ON'));
-    p.appendChild(el('div', 'strap', 'The kettle is on. Nothing moves until you are back.'));
+    p.appendChild(el('div', 'strap', restart ? 'The kettle is on. Nothing moves until you are back.' : 'The kettle is on, but the match is not waiting for it. Your mate is still at it.'));
     const mk = (label: string, quiet: boolean, fn: () => void) => {
       const b = el('button', quiet ? 'go quiet' : 'go', label);
       b.type = 'button';
@@ -500,8 +613,8 @@ export class Hud {
       return b;
     };
     const first = mk('CARRY ON', false, resume);
-    mk('Start again', true, restart);
-    mk('Back to the menu', true, quit);
+    if (restart) mk('Start again', true, restart);
+    mk(restart ? 'Back to the menu' : 'Leave the match', true, quit);
     s.appendChild(p);
     first.focus({ preventScroll: true });
   }
@@ -538,15 +651,22 @@ export class Hud {
       grid.append(l, m, r);
     }
     p.appendChild(grid);
+    if (info.note) {
+      const n = el('div', 'status');
+      n.textContent = info.note;
+      p.appendChild(n);
+    }
     const a = el('button', 'go', 'GO AGAIN');
+    if (info.againLabel) a.textContent = info.againLabel;
     a.type = 'button';
+    a.disabled = !!info.againOff;
     a.addEventListener('click', again);
     const b = el('button', 'go quiet', 'Back to the menu');
     b.type = 'button';
     b.addEventListener('click', menu);
     p.append(a, b);
     s.appendChild(p);
-    a.focus({ preventScroll: true });
+    (info.againOff ? b : a).focus({ preventScroll: true });
   }
 
   hideEnd() {

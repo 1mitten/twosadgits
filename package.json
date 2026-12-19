@@ -2,13 +2,13 @@
   "name": "two-sad-gits",
   "private": true,
   "version": "0.1.0",
-  "description": "Two Sad Gits — two skint housemates booby-trap a shabby terrace while scraping together the price of a pint. Three.js, fully procedural.",
+  "description": "Two Sad Gits \u2014 two skint housemates booby-trap a shabby terrace while scraping together the price of a pint. Three.js, fully procedural.",
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "npm run typecheck && vite build",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p server",
     "test": "vitest run",
     "deploy": "node scripts/deploy.mjs"
   },
@@ -16,9 +16,13 @@
     "three": "^0.187.0"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "@types/node": "^22.20.8",
     "@types/three": "^0.187.0",
+    "@types/ws": "^8.18.2",
     "typescript": "^7.1.2",
     "vite": "^8.4.4",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "ws": "^8.23.4"
   }
 }
