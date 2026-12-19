@@ -10,7 +10,7 @@
 import type { Cmd } from '../sim/World';
 
 /** Bumped whenever the messages or the rules change in a way two versions could not share. */
-export const PROTOCOL = 1;
+export const PROTOCOL = 2;
 
 /** Largest message the relay passes on. A saved match is the biggest thing sent, about 15 kB. */
 export const MAX_MESSAGE = 96 * 1024;
@@ -79,10 +79,13 @@ export type PeerMsg =
   | { t: 'start'; seed: number; delay: number; who: 'kev' | 'baz'; round: number }
   /** Commands for consecutive steps, the first of them for step `f`. */
   | { t: 'i'; f: number; c: number[] }
-  /** The sender's fingerprint of the match after `k` steps. */
-  | { t: 'h'; k: number; x: number }
-  /** Host only: the match as it stands after `k` steps, for a guest that has drifted. */
-  | { t: 'snap'; k: number; s: string }
+  /**
+   * The sender's fingerprint of the match after `k` steps. `e` counts the host's copies the
+   * guest has taken on, so a fingerprint made before the latest one can be told apart.
+   */
+  | { t: 'h'; k: number; x: number; e: number }
+  /** Host only: the match as it stands after `k` steps, for a guest that has drifted. The `e`th such copy. */
+  | { t: 'snap'; k: number; s: string; e: number }
   /** "Go again?" after a match. */
   | { t: 'again' }
   | { t: 'bye' };
@@ -115,9 +118,9 @@ export function parsePeer(text: string): PeerMsg | null {
     case 'i':
       return int(o.f, 0, MAX_TICK) && Array.isArray(o.c) && o.c.length > 0 && o.c.length <= MAX_RUN && o.c.every(validCmd) ? { t: 'i', f: o.f, c: o.c as number[] } : null;
     case 'h':
-      return int(o.k, 0, MAX_TICK) && int(o.x, 0, 0xffffffff) ? { t: 'h', k: o.k, x: o.x } : null;
+      return int(o.k, 0, MAX_TICK) && int(o.x, 0, 0xffffffff) && int(o.e, 0, 1e6) ? { t: 'h', k: o.k, x: o.x, e: o.e } : null;
     case 'snap':
-      return int(o.k, 0, MAX_TICK) && typeof o.s === 'string' ? { t: 'snap', k: o.k, s: o.s } : null;
+      return int(o.k, 0, MAX_TICK) && typeof o.s === 'string' && int(o.e, 1, 1e6) ? { t: 'snap', k: o.k, s: o.s, e: o.e } : null;
     case 'again':
       return { t: 'again' };
     case 'bye':

@@ -388,15 +388,33 @@ export class World {
     return JSON.stringify(this, (key, value) => (key === 'events' ? undefined : value));
   }
 
-  /** Become the match a `snapshot()` was taken from. Throws if the text is not one. */
+  /**
+   * Become the match a `snapshot()` was taken from. Throws if the text is not one, and then
+   * nothing has changed. The text comes over a network, so only the match's own data fields
+   * are taken from it, each only if it has the shape the field already has: never a method,
+   * never `__proto__`, never a list where a number belongs.
+   */
   restore(state: string) {
-    const o = JSON.parse(state) as Record<string, unknown>;
-    const rng = o.rng as { s?: unknown } | undefined;
-    const players = o.players as unknown[] | undefined;
-    if (!rng || typeof rng.s !== 'number' || !Array.isArray(players) || players.length !== 2 || typeof o.t !== 'number') throw new Error('not a saved match');
-    for (const list of ['items', 'traps', 'coins', 'stash', 'searched']) if (!Array.isArray(o[list])) throw new Error('not a saved match');
+    const o = JSON.parse(state) as unknown;
+    if (!isRecord(o)) throw new Error('not a saved match');
     const self = this as unknown as Record<string, unknown>;
-    for (const key of Object.keys(o)) if (key !== 'rng' && key !== 'events' && key in self) self[key] = o[key];
+    const keys = Object.keys(this).filter((k) => k !== 'rng' && k !== 'events');
+    for (const k of Object.keys(o)) if (k !== 'rng' && !keys.includes(k)) throw new Error(`not a saved match: ${k}`);
+    for (const k of keys) if (!sameShape(self[k], o[k])) throw new Error(`not a saved match: ${k}`);
+    const rng = o.rng;
+    if (!isRecord(rng) || typeof rng.s !== 'number' || !Number.isInteger(rng.s) || rng.s < 0 || rng.s > 0xffffffff) throw new Error('not a saved match: rng');
+    const players = o.players as unknown[];
+    if (players.length !== 2) throw new Error('not a saved match: players');
+    players.forEach((p, i) => {
+      if (!isRecord(p)) throw new Error('not a saved match: players');
+      const mine = this.players[i] as unknown as Record<string, unknown>;
+      for (const k of Object.keys(p)) if (!Object.hasOwn(mine, k)) throw new Error(`not a saved match: players.${k}`);
+      for (const k of Object.keys(mine)) if (k !== 'action' && !sameShape(mine[k], p[k])) throw new Error(`not a saved match: players.${k}`);
+      if (p.id !== i || (p.action !== null && !isRecord(p.action))) throw new Error('not a saved match: players');
+    });
+    for (const list of ['items', 'traps', 'coins', 'stash']) if (!(o[list] as unknown[]).every((e) => isRecord(e) || Array.isArray(e))) throw new Error(`not a saved match: ${list}`);
+    // All checked: now take it.
+    for (const k of keys) self[k] = o[k];
     this.rng.state = rng.s;
     this.events = [];
   }
@@ -1144,4 +1162,25 @@ export function trapName(t: Trap): string {
 export function itemLabel(it: Item): string {
   if (it.kind === 'bucket') return it.fill === 'empty' ? 'bucket' : it.fill === 'water' ? 'bucket of water' : 'bucket of wee';
   return ITEM_NAMES[it.kind];
+}
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+/**
+ * Whether a value from a saved match can stand in for the current one: the same kind of thing
+ * (number, text, true/false, list, object). A field that may be empty (null) can be either.
+ */
+function sameShape(now: unknown, then: unknown): boolean {
+  // Fields that may be empty (the result, an action, how someone was knocked over) hold either
+  // null or an object or a word, never a number, a list or true/false.
+  if (now === null || then === null) {
+    const other = now === null ? then : now;
+    return other === null || isRecord(other) || typeof other === 'string';
+  }
+  if (Array.isArray(now)) return Array.isArray(then);
+  if (isRecord(now)) return isRecord(then);
+  if (typeof now === 'number') return typeof then === 'number' && Number.isFinite(then);
+  return typeof now === typeof then;
 }

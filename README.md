@@ -164,7 +164,7 @@ instead of measuring it.
 
 Both browsers run the whole match themselves, from the same seed, and send each other nothing
 but button presses. A press is not applied straight away: it is booked for a step a few ahead
-(50 to 120 ms, set from the measured connection), so it reaches the other machine in time for
+(50 to 330 ms, set from the measured connection: about 70 ms on a decent one), so it reaches the other machine in time for
 both to apply it on the same step. Neither machine takes a step until it has both players'
 commands for it, so a slow connection shows up as a pause, never as a disagreement.
 
@@ -176,6 +176,9 @@ passed to the other. Two things follow from the design:
 
 - Both browsers hold the whole match, including traps the other player has hidden. Someone
   determined could look. It is built for playing people you know.
+- Each room is a Cloudflare Durable Object, and the Worker puts no limit on how many are
+  opened. On a public address someone could run up your Cloudflare usage by opening lots of
+  them; keep an eye on the account if you share the address widely.
 - Both players must be running the same build. If one has an old copy cached, the game says so
   and asks both to refresh.
 

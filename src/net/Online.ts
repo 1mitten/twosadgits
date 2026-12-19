@@ -23,7 +23,10 @@ export type LobbyState =
   | { kind: 'door' }
   /** Both are ready; the round is about to start. */
   | { kind: 'joined' }
-  | { kind: 'failed'; why: 'unreachable' | 'nobody' | 'full' | 'taken' | 'version' };
+  | { kind: 'failed'; why: FailReason };
+
+/** Why a room could not be joined, or was given up on before anything started. */
+export type FailReason = 'unreachable' | 'nobody' | 'full' | 'taken' | 'version' | 'left';
 
 export interface RoundInfo {
   seed: number;
@@ -69,6 +72,16 @@ export function inviteLink(code: string): string {
 }
 
 const PINGS = 5;
+
+/**
+ * The round trip to plan for, from the ones measured: the slower end, but not the single
+ * slowest, so one reply held up by a busy page does not slow the whole round.
+ */
+export function planTrip(trips: readonly number[]): number {
+  if (trips.length === 0) return 200;
+  const sorted = trips.slice().sort((a, b) => a - b);
+  return sorted[Math.floor((sorted.length - 1) * 0.75)];
+}
 
 export class Online {
   readonly seat: 0 | 1;
@@ -167,6 +180,8 @@ export class Online {
     switch (m.t) {
       case 'hello':
         if (m.v !== PROTOCOL || m.build !== BUILD) {
+          // Say who we are first, so the other side finds out too instead of just seeing us go.
+          if (!this.saidHello) this.say({ t: 'hello', v: PROTOCOL, build: BUILD });
           this.fail('version');
           return;
         }
@@ -266,9 +281,7 @@ export class Online {
     if (!this.starting || this.shut || !this.peerHere) return;
     this.starting = false;
     window.clearTimeout(this.pingTimer);
-    const sorted = this.trips.slice().sort((a, b) => a - b);
-    // The slower end of what was seen, so one quick reply does not set the pace.
-    const trip = sorted.length ? sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * 0.75))] : 200;
+    const trip = planTrip(this.trips);
     const info: RoundInfo = {
       seed: this.opts.seed ?? (crypto.getRandomValues(new Uint32Array(1))[0] || 1),
       delay: this.opts.delay ?? delayFor(trip),
@@ -305,7 +318,7 @@ export class Online {
     this.greeted = false;
     this.saidHello = false;
     if (this.role === 'host') this.events.lobby({ kind: 'waiting' });
-    else this.fail('nobody');
+    else this.fail('left');
   }
 
   /** The socket closed without our asking. */
@@ -325,7 +338,7 @@ export class Online {
     else this.events.lobby({ kind: 'failed', why: 'unreachable' });
   }
 
-  private fail(why: 'unreachable' | 'nobody' | 'full' | 'taken' | 'version') {
+  private fail(why: FailReason) {
     if (this.shut) return;
     this.close();
     this.events.lobby({ kind: 'failed', why });

@@ -60,6 +60,8 @@ export interface LobbyView {
   strap: string;
   /** An invite link, shown with a button that copies it. */
   link?: string;
+  /** Something wrong with the link, said under it. */
+  warning?: string;
   status: string;
   /** Still going on: the status gets moving dots. */
   busy?: boolean;
@@ -535,6 +537,11 @@ export class Hud {
       row.append(box, copy);
       p.appendChild(row);
       first = copy;
+      if (v.warning) {
+        const warn = el('div', 'warn');
+        warn.textContent = v.warning;
+        p.appendChild(warn);
+      }
     }
     const status = el('div', `status${v.busy ? ' busy' : ''}`);
     status.setAttribute('role', 'status');

@@ -44,6 +44,12 @@ export class Lockstep {
   private theirs = new Map<number, number>();
   /** Fingerprints up to this step are not compared: a resync has already dealt with them. */
   private settled = 0;
+  /**
+   * How many times the host has sent its copy across (host), or the guest has taken one on
+   * (guest). A fingerprint carries the guest's count when it was made, so the host can ignore
+   * one the guest computed from its old copy before the new one arrived.
+   */
+  private epoch = 0;
 
   /**
    * @param seat  which player this machine is: 0 for the host, 1 for the guest
@@ -97,7 +103,7 @@ export class Lockstep {
     if (!this.gone && this.tick % HASH_EVERY === 0) {
       const x = w.hash();
       this.mine.set(this.tick, x);
-      this.send({ t: 'h', k: this.tick, x });
+      this.send({ t: 'h', k: this.tick, x, e: this.epoch });
       this.compare(this.tick);
     }
     return events;
@@ -128,14 +134,14 @@ export class Lockstep {
         break;
       }
       case 'h':
-        if (m.k <= this.settled) return;
+        if (m.k <= this.settled || m.e < this.epoch) return;
         this.theirs.set(m.k, m.x);
         this.compare(m.k);
         // Fingerprints for steps we never reach must not pile up.
         if (this.theirs.size > 64) this.theirs.delete(this.theirs.keys().next().value as number);
         break;
       case 'snap':
-        if (this.seat === 1) this.adopt(m.k, m.s);
+        if (this.seat === 1) this.adopt(m.k, m.s, m.e);
         break;
       default:
         break;
@@ -160,15 +166,16 @@ export class Lockstep {
     // The guest waits to be told; only one copy can be the right one, and it is the host's.
     if (this.seat !== 0) return;
     this.settled = this.tick;
+    this.epoch++;
     this.mine.clear();
     this.theirs.clear();
-    this.send({ t: 'snap', k: this.tick, s: this.world.snapshot() });
+    this.send({ t: 'snap', k: this.tick, s: this.world.snapshot(), e: this.epoch });
   }
 
   /** Guest: take on the host's copy of the match as it stood after `k` steps. */
-  private adopt(k: number, state: string) {
-    // The host cannot be further on than the commands we have sent it allow.
-    if (k > this.localNext || k < this.settled) return;
+  private adopt(k: number, state: string, epoch: number) {
+    // The host cannot be further on than the commands we have sent it allow, and copies come in order.
+    if (k > this.localNext || k < this.settled || epoch <= this.epoch) return;
     try {
       this.world.restore(state);
     } catch {
@@ -176,6 +183,7 @@ export class Lockstep {
     }
     this.tick = k;
     this.settled = k;
+    this.epoch = epoch;
     this.mine.clear();
     this.theirs.clear();
     this.onResync();

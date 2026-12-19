@@ -4,7 +4,7 @@
  */
 import { GameAudio, type MusicState } from '../audio/GameAudio';
 import type { Lockstep } from '../net/Lockstep';
-import { Online, inviteLink, type LobbyState, type RoundInfo } from '../net/Online';
+import { Online, inviteLink, type FailReason, type LobbyState, type RoundInfo } from '../net/Online';
 import { newRoomCode } from '../net/protocol';
 import { Ai } from '../sim/Ai';
 import { DT, fmtMoney, idleCmd, type Cmd, type World as WorldT } from '../sim/World';
@@ -89,7 +89,7 @@ export class Game {
     document.addEventListener('visibilitychange', () => {
       this.audio.setHidden(document.hidden);
       // An online match cannot be stopped from one end; the other player just sees a wait.
-      if (document.hidden && this.state === 'playing' && !this.lock) this.pause();
+      if (document.hidden && this.state === 'playing' && !this.withMate()) this.pause();
     });
 
     this.attract();
@@ -305,7 +305,8 @@ export class Game {
     const me = NAMES[this.options.character];
     const them = NAMES[this.options.character === 'kev' ? 'baz' : 'kev'];
     const back = { label: 'Back to the menu', quiet: true, fn: () => this.menu() };
-    const failed: Record<string, string> = {
+    const failed: Record<FailReason, string> = {
+      left: 'Your mate has gone. Ask them for a fresh link.',
       unreachable: 'Could not reach the game’s server. Online play needs it; the game against the computer does not.',
       nobody: 'Nobody is in. That link has gone stale: ask for a fresh one.',
       full: 'They have already got company.',
@@ -318,11 +319,14 @@ export class Game {
       return;
     }
     if (role === 'host') {
+      // A link made from this computer's own name only leads back to this computer.
+      const local = /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/i.test(location.hostname);
       const status = { connecting: 'Opening the room', waiting: 'Waiting for them to turn up', door: 'They are at the door, reading the instructions', joined: 'They are in. Starting' }[st.kind];
       this.hud.showLobby({
         title: 'GET A MATE ROUND',
         strap: `Send them this link. The match starts when they open it and say they are in. You are ${me}; they will be ${them}.`,
         link: st.kind === 'connecting' ? undefined : this.link,
+        warning: local ? 'This link only works on this computer. To play someone on another machine, open the game at its network address (npm run preview -- --host prints it) and make the link there.' : undefined,
         status,
         busy: true,
         buttons: [{ label: 'Never mind', quiet: true, fn: () => this.menu() }],
@@ -391,6 +395,11 @@ export class Game {
     } else if (this.state === 'over') this.showResult();
   }
 
+  /** Playing a person over the network right now (not the computer standing in for one who left). */
+  private withMate(): boolean {
+    return this.lock !== null && !this.lock.gone;
+  }
+
   /** Drop the connection, if there is one. The match on screen is not touched. */
   private leaveOnline() {
     this.online?.close();
@@ -406,7 +415,7 @@ export class Game {
 
   pause() {
     if (this.state !== 'playing') return;
-    if (this.lock) {
+    if (this.withMate()) {
       // An online match does not stop: this is a way out, and a rest for the hands.
       this.overlay = true;
       this.hud.showPause(

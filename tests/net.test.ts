@@ -1,9 +1,10 @@
 import { describe, expect, test } from 'vitest';
 import { Rng } from '../src/core/rng';
 import { Lockstep } from '../src/net/Lockstep';
+import { planTrip } from '../src/net/Online';
 import { RELAY, ROOM_RE, admit, decodeCmd, delayFor, encodeCmd, forwardable, newRoomCode, parsePeer, parseRoomCode, validCmd, type PeerMsg } from '../src/net/protocol';
 import { Ai } from '../src/sim/Ai';
-import { World, type Cmd } from '../src/sim/World';
+import { World, idleCmd, type Cmd } from '../src/sim/World';
 
 const LONG = 60_000;
 
@@ -187,9 +188,97 @@ describe('copying a match', () => {
     expect(() => w.restore('nope')).toThrow();
     expect(w.snapshot()).toBe(before);
   });
+
+  test('a copy cannot reach past the match into the code that runs it', () => {
+    const w = new World(5);
+    const before = w.snapshot();
+    const proto = Object.getPrototypeOf(w);
+    const doctored = (extra: string) => before.replace(/^\{/, `{${extra},`);
+    // A method, an inherited name, and the object's own prototype.
+    expect(() => w.restore(doctored('"step":1'))).toThrow();
+    expect(() => w.restore(doctored('"hash":"x"'))).toThrow();
+    expect(() => w.restore(doctored('"__proto__":{"step":1}'))).toThrow();
+    expect(() => w.restore(doctored('"constructor":{}'))).toThrow();
+    // Right names, wrong sort of thing.
+    const notList = JSON.parse(before);
+    notList.players = { 0: notList.players[0], 1: notList.players[1] };
+    expect(() => w.restore(JSON.stringify(notList))).toThrow();
+    const stranger = JSON.parse(before);
+    stranger.players[0].sneaky = 1;
+    expect(() => w.restore(JSON.stringify(stranger))).toThrow();
+    expect(() => w.restore(before.replace('"players":[{', '"players":[{"__proto__":{"money":9},'))).toThrow();
+    const swapped = JSON.parse(before);
+    swapped.players[1].id = 0;
+    expect(() => w.restore(JSON.stringify(swapped))).toThrow();
+    const nan = JSON.parse(before);
+    nan.players[0].money = 'lots';
+    expect(() => w.restore(JSON.stringify(nan))).toThrow();
+    expect(Object.getPrototypeOf(w)).toBe(proto);
+    expect(typeof w.step).toBe('function');
+    expect(w.snapshot()).toBe(before);
+  });
+
+  test('a copy taken at any moment of a match can be carried on', () => {
+    // Stunned players, carried traps, dropped coins: whatever the snapshot holds goes back in.
+    const a = new World(31);
+    const bots = [new Ai(0, 'git', 3), new Ai(1, 'crafty', 4)];
+    let checked = 0;
+    let stunned = false;
+    for (let i = 0; i < 20_000 && !a.result; i++) {
+      a.step([bots[0].update(a), bots[1].update(a)]);
+      bots[0].observe(a, a.events);
+      bots[1].observe(a, a.events);
+      a.events = [];
+      const isStunned = a.players.some((p) => p.stunKind !== null);
+      if (i % 997 === 0 || (isStunned && !stunned)) {
+        const b = new World(1);
+        b.restore(a.snapshot());
+        expect(b.snapshot()).toBe(a.snapshot());
+        checked++;
+      }
+      stunned ||= isStunned;
+    }
+    expect(stunned).toBe(true);
+    expect(checked).toBeGreaterThan(5);
+  }, LONG);
+});
+
+describe('planning for the connection', () => {
+  test('the delay follows the slower replies but not the single slowest', () => {
+    expect(planTrip([])).toBe(200);
+    expect(planTrip([30])).toBe(30);
+    expect(planTrip([40, 10, 30, 20, 400])).toBe(40);
+    expect(planTrip([10, 10, 10, 10, 10])).toBe(10);
+    expect(planTrip([90, 80, 70, 60, 50, 40, 30, 20])).toBe(70);
+  });
 });
 
 describe('two machines, one match', () => {
+  test('after a resync the host ignores fingerprints made from the old copy', () => {
+    // Two honest machines cannot produce this with today's numbers (the delay is far shorter
+    // than the gap between fingerprints), so it is played out by hand against the host.
+    const sent: PeerMsg[] = [];
+    const host = new Lockstep(new World(9), 0, 3, (m) => sent.push(m));
+    host.receive({ t: 'i', f: 3, c: new Array(400).fill(encodeCmd(idleCmd())) });
+    const to = (k: number) => {
+      while (host.tick < k) expect(host.step(idleCmd)).not.toBeNull();
+    };
+    const wrong = (k: number) => ((sent.find((m) => m.t === 'h' && m.k === k) as { x: number }).x + 1) >>> 0;
+    to(120);
+    host.receive({ t: 'h', k: 120, x: wrong(120), e: 0 });
+    expect(host.resyncs).toBe(1);
+    expect(sent.filter((m) => m.t === 'snap')).toHaveLength(1);
+    // Made before the guest took the copy on: dropped, however wrong.
+    host.receive({ t: 'h', k: 240, x: 12345, e: 0 });
+    to(240);
+    expect(host.resyncs).toBe(1);
+    // Made after: still checked.
+    to(360);
+    host.receive({ t: 'h', k: 360, x: wrong(360), e: 1 });
+    expect(host.resyncs).toBe(2);
+    expect(sent.filter((m) => m.t === 'snap').map((m) => (m as { e: number }).e)).toEqual([1, 2]);
+  });
+
   test(
     'a whole match stays in step over a steady connection',
     () => {
@@ -236,7 +325,12 @@ describe('two machines, one match', () => {
       expect(rig.locks[1].lead).toBeGreaterThanOrEqual(0);
     }
     expect(rig.locks[0].tick).toBeGreaterThan(300);
-    expect(rig.worlds[0].hash() === rig.worlds[1].hash() || rig.locks[0].tick !== rig.locks[1].tick).toBe(true);
+    // Let whichever is behind catch up, then the two must be the same match at the same step.
+    for (let i = 0; i < 2000 && rig.locks[0].tick !== rig.locks[1].tick; i++) {
+      rig.tick(rig.locks[0].tick < rig.locks[1].tick ? [1, 0] : [0, 1]);
+    }
+    expect(rig.locks[0].tick).toBe(rig.locks[1].tick);
+    expect(rig.worlds[1].snapshot()).toBe(rig.worlds[0].snapshot());
   });
 
   test(
@@ -248,15 +342,20 @@ describe('two machines, one match', () => {
       for (let i = 0; i < 700; i++) rig.tick();
       // Something only one machine saw: the guest's copy of the host has moved.
       rig.worlds[1].players[0].x += 0.75;
-      for (let i = 0; i < 600; i++) rig.tick();
-      expect(resynced).toBeGreaterThanOrEqual(1);
-      expect(rig.locks[0].resyncs).toBeGreaterThanOrEqual(1);
-      const after = rig.locks[0].resyncs;
+      // The guest runs ahead of the host, so its fingerprints from the old copy are still on the
+      // way when the host's copy is sent: those must not set off another resync.
+      for (let i = 0; i < 600; i++) {
+        rig.tick([i % 2, 2]);
+        expect(rig.locks[1].tick).toBeGreaterThanOrEqual(rig.locks[0].tick - 1);
+      }
+      expect(resynced).toBe(1);
+      expect(rig.locks[0].resyncs).toBe(1);
       while (!rig.done() && rig.frame < 30_000) rig.tick();
       expect(rig.done()).toBe(true);
       expect(rig.worlds[0].snapshot()).toBe(rig.worlds[1].snapshot());
-      // Put right once (twice at most, if a stale fingerprint was already on its way), not for ever.
-      expect(rig.locks[0].resyncs - after).toBeLessThanOrEqual(1);
+      // Put right once, not for ever.
+      expect(rig.locks[0].resyncs).toBe(1);
+      expect(resynced).toBe(1);
     },
     LONG,
   );

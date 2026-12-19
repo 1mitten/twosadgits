@@ -687,6 +687,15 @@
   padding: 12px 22px;
   white-space: nowrap;
 }
+.panel .warn {
+  margin: 8px 0 0;
+  padding: 8px 12px;
+  font-size: 14px;
+  color: #ffd9a8;
+  background: rgba(120, 40, 10, 0.35);
+  border: 1px solid rgba(255, 170, 90, 0.45);
+  border-radius: 8px;
+}
 .panel .status {
   margin: 14px 0 2px;
   font-size: 17px;
