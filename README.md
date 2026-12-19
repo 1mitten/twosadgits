@@ -55,8 +55,11 @@ the menu, they are the other one.
 - A tab left in the background stops, and the other player sees "Waiting for…". Come back to
   the tab and it picks up.
 
-Online play needs the game to be served with its relay, which `npm run dev`, `npm run preview`
-and `npm run deploy` all do. See [How online play works](#how-online-play-works).
+Online play needs the game to be served with its relay, which `npm run dev`, `npm run preview`,
+`npm run share` and `npm run deploy` all do. Running it on your own computer, the link points
+at an address your mate can reach: your network address for someone on your Wi-Fi, or with
+`npm run share` a public one for someone anywhere (see [Working on it](#working-on-it)). See
+also [How online play works](#how-online-play-works).
 
 ## How it works
 
@@ -151,18 +154,38 @@ Any plain static host can serve `dist/` too, and the game against the computer w
 Playing a mate online does not: the relay has to be at the same address as the game, and it
 turns away pages from anywhere else.
 
-To play across your own network without deploying anything:
+To play a mate from your own computer without deploying anything, there are two ways. Either
+way, open the game at the `localhost` address it prints and make the room there; the invite link
+is given an address your mate can reach.
+
+**Someone on your Wi-Fi:**
 
 ```bash
 npm run build
 ```
 
 ```bash
-npm run preview -- --host
+npm run preview
 ```
 
-Open the network address it prints on both machines. The copy button needs https or localhost;
-elsewhere the link is selected for you to copy by hand.
+The preview server listens on your network, and the link uses this computer's network address
+(the one Vite prints as "Network"). If your machine has several, the lobby lists the others to
+try. `npm run dev` stays on this computer unless started with `npm run dev -- --host`, because
+the dev server also serves the source code.
+
+**Someone anywhere:**
+
+```bash
+npm run share
+```
+
+This builds the game, serves it, and opens a Cloudflare quick tunnel: a free, temporary https
+address that reaches this computer from the internet, with no account and no router settings.
+The invite link uses that address. The tunnel lasts while the command runs (Ctrl+C ends it) and
+its address changes every time; the first run downloads Cloudflare's `cloudflared` program from
+GitHub. For an address that stays put, use `npm run deploy`.
+
+The copy button needs https or localhost; elsewhere the link is selected for you to copy by hand.
 
 How the code is laid out:
 
@@ -202,6 +225,12 @@ passed to the other. Two things follow from the design:
 - Each room is a Cloudflare Durable Object, and the Worker puts no limit on how many are
   opened. On a public address someone could run up your Cloudflare usage by opening lots of
   them; keep an eye on the account if you share the address widely.
+- `npm run share` puts the built game on a public address for as long as it runs. Anyone who
+  has that address can load the game, and a room still takes only the one guest with its code.
+  Nothing else on your computer is reachable through it.
+- `relay/where`, which a page at localhost asks for its network address, answers only pages
+  from the same server: other sites cannot read your network addresses through a visitor's
+  browser.
 - Both players must be running the same build. If one has an old copy cached, the game says so
   and asks both to refresh.
 

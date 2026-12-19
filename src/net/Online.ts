@@ -62,13 +62,80 @@ export function relayUrl(code: string, role: Role): string {
   return `${base.href}${code}?role=${role}`;
 }
 
-/** The link the host sends: this page, with the room on the end. */
-export function inviteLink(code: string): string {
+/**
+ * The link the host sends: this page, with the room on the end. `origin` puts it at another
+ * address for this same server, one the other player can reach.
+ */
+export function inviteLink(code: string, origin?: string | null): string {
   const u = new URL(location.href);
+  if (origin) {
+    const o = new URL(origin);
+    u.protocol = o.protocol;
+    u.hostname = o.hostname;
+    // Set even when empty: a host without a port would otherwise keep this page's port.
+    u.port = o.port;
+  }
   u.search = '';
   u.hash = '';
   u.searchParams.set('join', code);
   return u.href;
+}
+
+/** A name that only ever means the computer it is typed on. */
+export function isLocalName(hostname: string): boolean {
+  return /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/i.test(hostname);
+}
+
+/** Where an invite link made on this page should point. */
+export interface LinkPlace {
+  /**
+   * `here`: this page's own address, which others can already reach (a deployed copy).
+   * `public`: a tunnel to this computer from the internet (`npm run share`).
+   * `network`: this computer's address on its own network: anyone on the same Wi-Fi.
+   * `local`: nothing better was found; the link only works on this computer.
+   */
+  kind: 'here' | 'public' | 'network' | 'local';
+  /** The address to use in place of this page's, if any. */
+  origin: string | null;
+  /** Other network addresses this computer has, in case the first is the wrong one. */
+  others: string[];
+}
+
+function httpOrigin(v: unknown): string | null {
+  if (typeof v !== 'string') return null;
+  try {
+    const u = new URL(v);
+    return u.protocol === 'http:' || u.protocol === 'https:' ? u.origin : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Read what the local server said about where it can be reached (see server/devRelay.ts). */
+export function pickLinkPlace(where: unknown): LinkPlace {
+  const local: LinkPlace = { kind: 'local', origin: null, others: [] };
+  if (typeof where !== 'object' || where === null) return local;
+  const w = where as { public?: unknown; network?: unknown };
+  const pub = httpOrigin(w.public);
+  if (pub) return { kind: 'public', origin: pub, others: [] };
+  const network = Array.isArray(w.network) ? w.network.map(httpOrigin).filter((o): o is string => o !== null) : [];
+  if (network.length === 0) return local;
+  return { kind: 'network', origin: network[0], others: network.slice(1, 3) };
+}
+
+/**
+ * A page at localhost makes links that lead the other player back to their own computer.
+ * Ask the server this page came from for an address they can reach instead.
+ */
+export async function findLinkPlace(): Promise<LinkPlace> {
+  if (!isLocalName(location.hostname)) return { kind: 'here', origin: null, others: [] };
+  try {
+    const r = await fetch(new URL('relay/where', location.href), { cache: 'no-store', signal: AbortSignal.timeout(10_000) });
+    if (!r.ok) return pickLinkPlace(null);
+    return pickLinkPlace(await r.json());
+  } catch {
+    return pickLinkPlace(null);
+  }
 }
 
 const PINGS = 5;

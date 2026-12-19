@@ -4,7 +4,7 @@
  */
 import { GameAudio, type MusicState } from '../audio/GameAudio';
 import type { Lockstep } from '../net/Lockstep';
-import { Online, inviteLink, type FailReason, type LobbyState, type RoundInfo } from '../net/Online';
+import { Online, findLinkPlace, inviteLink, type FailReason, type LinkPlace, type LobbyState, type RoundInfo } from '../net/Online';
 import { newRoomCode } from '../net/protocol';
 import { Ai } from '../sim/Ai';
 import { DT, fmtMoney, idleCmd, type Cmd, type World as WorldT } from '../sim/World';
@@ -69,6 +69,10 @@ export class Game {
   /** The "hang on" screen is up over an online match, which carries on underneath. */
   private overlay = false;
   private link = '';
+  /** Where the invite link points; null until the server has said (see `findLinkPlace`). */
+  private linkPlace: LinkPlace | null = null;
+  /** What the lobby last showed, so it can be shown again once the link is known. */
+  private lobbyNow: LobbyState | null = null;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -259,7 +263,17 @@ export class Game {
     this.leaveOnline();
     const code = newRoomCode();
     this.link = inviteLink(code);
+    this.linkPlace = null;
     this.openRoom(code, 'host');
+    // A page at localhost would send the other player to their own computer: find out where
+    // they can reach this one. The link is not shown until then, so the wrong one is never copied.
+    const room = this.online;
+    void findLinkPlace().then((place) => {
+      if (this.online !== room || room === null) return;
+      this.linkPlace = place;
+      this.link = inviteLink(code, place.origin);
+      if (this.lobbyNow) this.showLobby('host', this.lobbyNow);
+    });
   }
 
   /** Arrive by an invite link. */
@@ -302,6 +316,7 @@ export class Game {
 
   private showLobby(role: 'host' | 'guest', st: LobbyState) {
     if (this.state !== 'lobby') return;
+    this.lobbyNow = st;
     const me = NAMES[this.options.character];
     const them = NAMES[this.options.character === 'kev' ? 'baz' : 'kev'];
     const back = { label: 'Back to the menu', quiet: true, fn: () => this.menu() };
@@ -319,15 +334,14 @@ export class Game {
       return;
     }
     if (role === 'host') {
-      // A link made from this computer's own name only leads back to this computer.
-      const local = /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/i.test(location.hostname);
+      const place = this.linkPlace;
       const status = { connecting: 'Opening the room', waiting: 'Waiting for them to turn up', door: 'They are at the door, reading the instructions', joined: 'They are in. Starting' }[st.kind];
       this.hud.showLobby({
         title: 'GET A MATE ROUND',
         strap: `Send them this link. The match starts when they open it and say they are in. You are ${me}; they will be ${them}.`,
-        link: st.kind === 'connecting' ? undefined : this.link,
-        warning: local ? 'This link only works on this computer. To play someone on another machine, open the game at its network address (npm run preview -- --host prints it) and make the link there.' : undefined,
-        status,
+        link: st.kind === 'connecting' || place === null ? undefined : this.link,
+        warning: place ? linkNote(place) : undefined,
+        status: place === null && st.kind === 'waiting' ? 'Opening the room' : status,
         busy: true,
         buttons: [{ label: 'Never mind', quiet: true, fn: () => this.menu() }],
       });
@@ -407,6 +421,7 @@ export class Game {
     this.lock = null;
     this.stand = null;
     this.overlay = false;
+    this.lobbyNow = null;
   }
 
   private canvasFocus() {
@@ -625,5 +640,23 @@ export class Game {
     this.view.render(realDt);
     this.frames++;
     requestAnimationFrame((t) => this.frame(t));
+  }
+}
+
+/** A line under the invite link saying who it will work for. */
+function linkNote(place: LinkPlace): string | undefined {
+  const host = (o: string) => new URL(o).host;
+  switch (place.kind) {
+    case 'here':
+      return undefined;
+    case 'public':
+      return 'This link reaches your computer through the share tunnel: keep npm run share running while you play.';
+    case 'network':
+      return (
+        'Anyone on your Wi-Fi can open this link. For a mate somewhere else, start the game with npm run share.' +
+        (place.others.length ? ` Not working? Try ${place.others.map(host).join(' or ')} in place of ${host(place.origin as string)}.` : '')
+      );
+    case 'local':
+      return 'This link only works on this computer. For a mate anywhere, start the game with npm run share; for one on your Wi-Fi, npm run preview.';
   }
 }
