@@ -7,19 +7,27 @@ import { Rng } from '../core/rng';
 import {
   ANCHORS,
   BAR_X,
+  CELLAR_STAIR,
+  CHUTE_LANDING_X,
   DOORS,
   FIXTURES,
   ITEM_NAMES,
   ITEM_SPAWNS,
+  JACKPOT_SPOT,
+  LINKS,
+  PIPE,
+  POST_X,
   PUB_DOOR_X,
   SPOTS,
   STAIR,
   STOREY,
+  TROLLEY_END_X,
   floorMax,
   floorMin,
   type Fixture,
   type Floor,
   type ItemKind,
+  type Link,
 } from './House';
 
 export const DT = 1 / 60;
@@ -34,6 +42,9 @@ export const CLOSING_TIME = 330;
 export const RUN_SPEED = 3.5;
 export const CREEP_SPEED = 1.35;
 export const STAIR_SPEED = 2.3;
+/** Hand over hand up a drainpipe: half the time of going round by the stairs, and no hurry about it. */
+export const PIPE_SPEED = 1.25;
+export const TROLLEY_SPEED = 7.5;
 const PUSH_SPEED = 5.2;
 const PUSH_TIME = 0.28;
 const SHOVE_COOLDOWN = 4;
@@ -44,17 +55,23 @@ const GROGGY_TIME = 2.2;
 const BLADDER_FILL_TIME = 55;
 const LIGHTS_OUT_TIME = 15;
 const FUSE_COOLDOWN = 45;
+/** How long the phone rings before whoever it was gives up. */
+export const PHONE_RING_TIME = 14;
+const POWER_CUT_TIME = 18;
+/** What comes through the letterbox, in pence. */
+export const POST_VALUE = 50;
 
-export type Where = 'g' | 'u' | 's';
+/** On a floor (c cellar, g ground, u upstairs) or on a way between two: s stairs, d cellar steps, p drainpipe. */
+export type Where = 'c' | 'g' | 'u' | 's' | 'd' | 'p';
 export type Fill = 'empty' | 'water' | 'wee';
-export type TrapKind = 'bucket' | 'broom' | 'carpet' | 'nutcracker' | 'mousetrap' | 'soap' | 'glued' | 'puddle' | 'bin' | 'slab';
+export type TrapKind = 'bucket' | 'broom' | 'carpet' | 'nutcracker' | 'mousetrap' | 'soap' | 'glued' | 'puddle' | 'bin' | 'slab' | 'crate';
 /** What put a player on the floor; the view picks the pratfall from this. */
-export type StunKind = 'bonk' | 'soaked' | 'weed' | 'face' | 'slip' | 'tumble' | 'nuts' | 'glued' | 'trip' | 'bounced';
+export type StunKind = 'bonk' | 'soaked' | 'weed' | 'face' | 'slip' | 'tumble' | 'nuts' | 'glued' | 'trip' | 'bounced' | 'fall' | 'crash';
 
 export interface Cmd {
   /** -1 left … +1 right. */
   move: number;
-  /** +1 up the stairs, -1 down. */
+  /** +1 up the stairs, the cellar steps or the drainpipe, -1 down. */
   vert: number;
   creep: boolean;
   /** Held: search, pick up, use a fixture, disarm. */
@@ -67,7 +84,7 @@ export interface Cmd {
 
 export const idleCmd = (): Cmd => ({ move: 0, vert: 0, creep: false, interact: false, use: false, drop: false, shove: false });
 
-export type ActionKind = 'pickup' | 'search' | 'disarm' | 'fill' | 'wee' | 'wash' | 'drink' | 'fuse' | 'arm' | 'set';
+export type ActionKind = 'pickup' | 'search' | 'disarm' | 'fill' | 'wee' | 'wash' | 'drink' | 'fuse' | 'arm' | 'set' | 'answer' | 'stopcock' | 'chute' | 'ride';
 
 export interface Option {
   kind: ActionKind;
@@ -131,6 +148,10 @@ export interface Player {
   x: number;
   prevX: number;
   where: Where;
+  /** Metres up the drainpipe, while on it. */
+  climb: number;
+  /** In the shopping trolley, and not getting out until it stops. */
+  riding: boolean;
   facing: 1 | -1;
   /** Signed speed this step, for the view. */
   vx: number;
@@ -196,7 +217,16 @@ export type SimEvent =
   | { type: 'filled'; p: number; fill: Fill }
   | { type: 'washed'; p: number }
   | { type: 'drank'; p: number }
+  /** p is -1 for a power cut, which is nobody's doing. */
   | { type: 'lights'; on: boolean; p: number }
+  | { type: 'water'; on: boolean; p: number }
+  | { type: 'post'; x: number; floor: Floor; value: number }
+  | { type: 'ring'; on: boolean }
+  /** The voice on the phone says where the most money is. spot is '' if there is none left. */
+  | { type: 'tip'; p: number; spot: string }
+  | { type: 'fell'; p: number; by: number; height: number }
+  | { type: 'chute'; p: number }
+  | { type: 'ride'; p: number; on: boolean; x: number }
   | { type: 'funded'; p: number }
   | { type: 'bounced'; p: number; reason: 'skint' | 'minging' }
   | { type: 'warning' }
@@ -224,6 +254,7 @@ const TRAP_STATS: Record<Exclude<TrapKind, 'bucket' | 'mousetrap'>, TrapStat> = 
   puddle: { stun: 1.0, drop: 0.1, as: 'slip' },
   bin: { stun: 2, drop: 0.25, as: 'trip' },
   slab: { stun: 1.5, drop: 0.2, as: 'trip' },
+  crate: { stun: 1.8, drop: 0.25, as: 'trip' },
 };
 const TUMBLE: TrapStat = { stun: 4, drop: 0.5, as: 'tumble' };
 const SNAP_TIME = 6;
@@ -253,13 +284,33 @@ export function loadFactor(p: Player): number {
   return 1 - 0.15 * k * k;
 }
 
-export const floorOf = (p: Player): Floor | -1 => (p.where === 'g' ? 0 : p.where === 'u' ? 1 : -1);
+/** The floor a player is standing on, or null while they are between floors. */
+export const floorOf = (p: Player): Floor | null => (p.where === 'g' ? 0 : p.where === 'u' ? 1 : p.where === 'c' ? -1 : null);
+
+const WHERE_OF: Record<Floor, Where> = { [-1]: 'c', 0: 'g', 1: 'u' };
+
+/** The stairs, steps or pipe a player is on, or undefined on a floor. */
+export const linkOf = (p: Player): Link | undefined => LINKS.find((l) => l.on === p.where);
+
+/** The floor to count a player as being on, wherever they are: between floors, the lower one. */
+export const nearFloor = (p: Player): Floor => floorOf(p) ?? linkOf(p)!.lo.floor;
 
 /** Height above the ground floor, in metres. */
 export function heightOf(p: Player): number {
-  if (p.where === 'g') return 0;
-  if (p.where === 'u') return STOREY;
-  return ((p.x - STAIR.x0) / (STAIR.x1 - STAIR.x0)) * STOREY;
+  switch (p.where) {
+    case 'c':
+      return -STOREY;
+    case 'g':
+      return 0;
+    case 'u':
+      return STOREY;
+    case 's':
+      return ((p.x - STAIR.x0) / (STAIR.x1 - STAIR.x0)) * STOREY;
+    case 'd':
+      return ((p.x - CELLAR_STAIR.x0) / (CELLAR_STAIR.x1 - CELLAR_STAIR.x0) - 1) * STOREY;
+    case 'p':
+      return p.climb;
+  }
 }
 
 export class World {
@@ -278,6 +329,21 @@ export class World {
   fuseCd = 0;
   binUsed = false;
   slabUsed = false;
+  crateUsed = false;
+  /** The stopcock in the cellar: no filling buckets and no washing while it is shut. */
+  waterOff = false;
+  /** Seconds the phone has left to ring; 0 when it is quiet. */
+  phoneRing = 0;
+  /** What each player was told on the phone: a SPOTS index, or -1. */
+  tips: [number, number] = [-1, -1];
+  /** When things happen this match, in seconds: the two posts, the phone call, the power cut. */
+  readonly timetable: { post: [number, number]; phone: number; cut: number };
+  private posts = 0;
+  private rang = false;
+  private cut = false;
+  trolleyUsed = false;
+  /** Where the trolley is standing (or rolling). */
+  trolleyX = FIXTURES.find((f) => f.kind === 'trolley')!.x;
   warned = false;
   called = false;
   result: Result | null = null;
@@ -294,6 +360,11 @@ export class World {
     this.players = [this.makePlayer(0, swap ? 12.5 : 11.5, 'g'), this.makePlayer(1, swap ? 11.5 : 12.5, 'g')];
     this.seedItems();
     this.seedCoins();
+    this.timetable = {
+      post: [this.rng.range(50, 85), this.rng.range(160, 200)],
+      phone: this.rng.range(95, 140),
+      cut: this.rng.range(212, 240),
+    };
   }
 
   private makePlayer(id: 0 | 1, x: number, where: Where): Player {
@@ -302,6 +373,8 @@ export class World {
       x,
       prevX: x,
       where,
+      climb: 0,
+      riding: false,
       facing: 1,
       vx: 0,
       creeping: false,
@@ -356,12 +429,17 @@ export class World {
       const i = this.rng.int(0, SPOTS.length - 1);
       if (!live.includes(i)) live.push(i);
     }
+    const jackpot = SPOTS.findIndex((s) => s.id === JACKPOT_SPOT);
+    if (!live.includes(jackpot)) live.push(jackpot);
     // Big coins first, each to the currently poorest spot, so no single sofa holds a whole pint.
     hidden.sort((a, b) => b - a);
     const totals = new Map<number, number>(live.map((i) => [i, 0]));
     for (const c of hidden) {
       let pick: number;
-      if (c >= 50) {
+      if (c === hidden[0] && totals.get(jackpot) === 0) {
+        // The biggest coin of all is in the meter, down in the dark.
+        pick = jackpot;
+      } else if (c >= 50) {
         const sorted = [...live].sort((a, b) => totals.get(a)! - totals.get(b)!);
         pick = sorted[this.rng.int(0, Math.min(3, sorted.length - 1))];
       } else {
@@ -450,8 +528,15 @@ export class World {
   /** What holding "interact" would do right now, or null. */
   interactOption(p: Player): Option | null {
     const f = floorOf(p);
-    if (f < 0 || p.stun > 0 || p.push > 0) return null;
+    if (f === null || p.stun > 0 || p.push > 0 || p.riding) return null;
     const held = this.heldItem(p);
+
+    // A ringing phone will not wait: it comes before whatever else is in reach.
+    if (this.phoneRing > 0) {
+      const i = FIXTURES.findIndex((x) => x.kind === 'phone');
+      const fx = FIXTURES[i];
+      if (fx.floor === f && Math.abs(fx.x - p.x) <= 0.75) return { kind: 'answer', button: 'interact', label: 'Answer the phone', dur: 3, ref: i, x: fx.x, anchor: fx.id };
+    }
 
     // Whatever is nearest wins: a trap you can see, something lying about, or somewhere to rummage.
     // Your own traps count as further away, so they do not get in the way of a search next to them.
@@ -505,6 +590,7 @@ export class World {
         case 'sink':
         case 'tap':
         case 'bath':
+          if (this.waterOff) break;
           // Stinking matters more than a bucket: the pub will not have you. (Space still fills it.)
           if (button === 'interact' && fx.kind !== 'sink' && p.minging) return mk('wash', `Wash off the stink (${fx.name})`, 2.5);
           if (emptyBucket) return mk('fill', `Fill the bucket at the ${fx.name}`, 1.5);
@@ -522,6 +608,18 @@ export class World {
         case 'bin':
           if (button === 'interact' && !this.binUsed && !this.fixtureTrap(fx)) return mk('arm', 'Tip the wheelie bin across the path', 1.0);
           break;
+        case 'crate':
+          if (button === 'interact' && !this.crateUsed && !this.fixtureTrap(fx)) return mk('arm', 'Kick the milk crate into the path', 0.8);
+          break;
+        case 'stopcock':
+          if (button === 'interact') return mk('stopcock', this.waterOff ? 'Turn the water back on' : 'Turn the water off at the stopcock', 1.2);
+          break;
+        case 'chute':
+          if (button === 'interact') return mk('chute', 'Drop down the coal chute', 0.7);
+          break;
+        case 'trolley':
+          if (button === 'interact' && !this.trolleyUsed) return mk('ride', 'Ride the trolley down to the pub', 0.6);
+          break;
         case 'slab':
           if (button === 'interact' && !this.slabUsed && !this.fixtureTrap(fx)) return mk('arm', 'Prop up the loose slab', 1.0);
           break;
@@ -537,7 +635,7 @@ export class World {
   /** What holding "use" would do with the thing in hand, or null. */
   useOption(p: Player): Option | null {
     const f = floorOf(p);
-    if (f < 0 || p.stun > 0 || p.push > 0) return null;
+    if (f === null || p.stun > 0 || p.push > 0 || p.riding) return null;
     const held = this.heldItem(p);
     if (!held) return null;
     const dur = SET_TIME[held.kind] ?? 1;
@@ -575,7 +673,7 @@ export class World {
     }
 
     if (held.kind === 'broom' || held.kind === 'rake' || held.kind === 'carpet' || held.kind === 'soap' || held.kind === 'glue') {
-      const fl = f as Floor;
+      const fl = f;
       if (p.x < floorMin(fl) + 0.4 || p.x > Math.min(floorMax(fl) - 0.4, PUB_DOOR_X - 1)) return null;
       if (this.traps.some((t) => t.floor === f && t.kind !== 'mousetrap' && Math.abs(t.x - p.x) < 0.7)) return null;
       const verb: Record<string, string> = {
@@ -605,6 +703,7 @@ export class World {
       }
     }
     if (this.fuseCd > 0) this.fuseCd -= DT;
+    this.stepTimetable();
     for (const c of this.coins) c.age += DT;
     for (let i = this.traps.length - 1; i >= 0; i--) {
       const t = this.traps[i];
@@ -628,6 +727,35 @@ export class World {
       this.events.push({ type: 'lastOrders' });
     }
     if (!this.result && this.t >= CLOSING_TIME) this.finish(null);
+  }
+
+  /** The things that happen whether anyone likes it or not: the post, the phone and the power cut. */
+  private stepTimetable() {
+    const tt = this.timetable;
+    while (this.posts < tt.post.length && this.t >= tt.post[this.posts]) {
+      this.posts++;
+      this.coins.push({ id: this.nextId++, value: POST_VALUE, x: POST_X, floor: 0, age: 0 });
+      this.events.push({ type: 'post', x: POST_X, floor: 0, value: POST_VALUE });
+    }
+    if (!this.rang && this.t >= tt.phone) {
+      this.rang = true;
+      this.phoneRing = PHONE_RING_TIME;
+      this.events.push({ type: 'ring', on: true });
+    } else if (this.phoneRing > 0) {
+      this.phoneRing -= DT;
+      if (this.phoneRing <= 0) {
+        this.phoneRing = 0;
+        this.events.push({ type: 'ring', on: false });
+      }
+    }
+    if (!this.cut && this.t >= tt.cut) {
+      this.cut = true;
+      // If someone has already had the fuse out, the cut just makes it last.
+      const already = this.lightsOut > 0;
+      this.lightsOut = Math.max(this.lightsOut, POWER_CUT_TIME);
+      this.lightsBy = -1;
+      if (!already) this.events.push({ type: 'lights', on: false, p: -1 });
+    }
   }
 
   private finish(winner: 0 | 1 | null) {
@@ -660,8 +788,14 @@ export class World {
     }
 
     let forced = false;
-    let mount = false;
-    if (p.push > 0) {
+    let mount: { link: Link; up: boolean } | null = null;
+    if (p.riding) {
+      forced = true;
+      p.creeping = false;
+      p.action = null;
+      this.move(p, TROLLEY_SPEED * DT);
+      this.trolleyX = p.x;
+    } else if (p.push > 0) {
       p.push -= DT;
       forced = true;
       p.creeping = false;
@@ -675,64 +809,103 @@ export class World {
     }
 
     const f = floorOf(p);
-    if (f >= 0) {
-      if (p.creeping && !forced) this.lookForTraps(p, f as Floor);
-      this.checkTraps(p, f as Floor, forced);
-      if (p.stun <= 0) this.collectCoins(p, f as Floor);
+    if (f !== null) {
+      if (p.creeping && !forced) this.lookForTraps(p, f);
+      this.checkTraps(p, f, forced);
+      if (p.stun <= 0) this.collectCoins(p, f);
     }
-    // On to the stairs, unless something on the way to the first step put a stop to that.
+    // On to the stairs (or the pipe), unless something on the way to the first step put a stop to that.
     if (mount && p.stun <= 0 && f === floorOf(p)) {
-      p.x = f === 0 ? STAIR.x0 + 0.02 : STAIR.x1 - 0.02;
-      p.where = 's';
+      const { link, up } = mount;
+      p.where = link.on;
+      if (link.on === 'p') {
+        p.x = PIPE.x0;
+        p.climb = up ? 0.02 : PIPE.height - 0.02;
+      } else {
+        p.x = up ? link.lo.x + 0.02 : link.hi.x - 0.02;
+      }
+    }
+    if (p.riding && p.stun <= 0 && p.x >= TROLLEY_END_X) {
+      // End of the line: out you come, in a heap but with your change.
+      p.riding = false;
+      p.stun = 0.7;
+      p.stunTotal = 0.7;
+      p.stunKind = 'trip';
+      this.events.push({ type: 'ride', p: p.id, on: false, x: p.x });
     }
     if (f === 0 && p.stun <= 0) this.checkPub(p);
   }
 
-  /** Returns true if the player is stepping on to the stairs this step. */
-  private stepMovement(p: Player, cmd: Cmd): boolean {
+  /** Returns the way up or down the player is stepping on to this step, if any. */
+  private stepMovement(p: Player, cmd: Cmd): { link: Link; up: boolean } | null {
     p.creeping = cmd.creep;
     const m = Math.max(-1, Math.min(1, cmd.move));
-    if (p.where === 's') {
-      const dir = m !== 0 ? m : cmd.vert;
+    const on = linkOf(p);
+    if (on) {
+      // Both flights of stairs rise to the right, so "right" is "up" on them. The pipe only knows up and down.
+      const dir = on.on === 'p' ? cmd.vert : m !== 0 ? m : cmd.vert;
       if (dir !== 0) {
-        p.facing = dir > 0 ? 1 : -1;
-        this.move(p, dir * STAIR_SPEED * (cmd.creep ? 0.6 : 1) * DT);
+        p.facing = on.on === 'p' || dir > 0 ? 1 : -1;
+        this.move(p, dir * (on.on === 'p' ? PIPE_SPEED : STAIR_SPEED) * (cmd.creep ? 0.6 : 1) * DT);
       }
-      return false;
+      return null;
     }
     // Step on to the stairs: up from the foot, down from the head. The last half pace to the
     // first step is still walked, so a tripwire at the banister or a carpet at the top catches
     // someone taking the stairs as surely as someone walking past them.
-    if (cmd.vert > 0 && p.where === 'g' && Math.abs(p.x - STAIR.x0) < 0.6) {
-      p.x = STAIR.x0;
-      p.facing = 1;
-      return true;
-    }
-    if (cmd.vert < 0 && p.where === 'u' && Math.abs(p.x - STAIR.x1) < 0.6) {
-      p.x = STAIR.x1;
-      p.facing = -1;
-      return true;
+    const f = floorOf(p);
+    if (cmd.vert !== 0) {
+      for (const link of LINKS) {
+        const up = cmd.vert > 0;
+        const end = up ? link.lo : link.hi;
+        if (end.floor !== f || Math.abs(p.x - end.x) >= 0.6) continue;
+        if (link.on === 'p' && !this.canClimb(p)) continue;
+        p.x = end.x;
+        p.facing = link.on === 'p' || up ? 1 : -1;
+        return { link, up };
+      }
     }
     if (m !== 0) {
       p.facing = m > 0 ? 1 : -1;
       this.move(p, m * (cmd.creep ? CREEP_SPEED : RUN_SPEED * loadFactor(p) * (p.groggy > 0 ? 0.55 : 1)) * DT);
     }
-    return false;
+    return null;
+  }
+
+  /** Wet hands will not grip a drainpipe. */
+  canClimb(p: Player): boolean {
+    return p.wet <= 0;
   }
 
   private move(p: Player, dx: number) {
     const before = p.x;
-    if (p.where === 's') {
-      p.x += dx;
-      if (p.x <= STAIR.x0) {
-        p.x = STAIR.x0 - 0.05;
+    const on = linkOf(p);
+    if (on && on.on === 'p') {
+      p.climb += dx;
+      p.vx = dx / DT;
+      if (p.climb <= 0) {
+        p.climb = 0;
         p.where = 'g';
-      } else if (p.x >= STAIR.x1) {
-        p.x = STAIR.x1 + 0.05;
+      } else if (p.climb >= PIPE.height) {
+        // In through the bathroom window.
+        p.climb = 0;
         p.where = 'u';
+        p.x = PIPE.x1;
+        p.prevX = PIPE.x1;
+      }
+      return;
+    }
+    if (on) {
+      p.x += dx;
+      if (p.x <= on.lo.x) {
+        p.x = on.lo.x - 0.05;
+        p.where = WHERE_OF[on.lo.floor];
+      } else if (p.x >= on.hi.x) {
+        p.x = on.hi.x + 0.05;
+        p.where = WHERE_OF[on.hi.floor];
       }
     } else {
-      const f: Floor = p.where === 'g' ? 0 : 1;
+      const f = floorOf(p)!;
       p.x = Math.max(floorMin(f), Math.min(floorMax(f), p.x + dx));
     }
     p.vx = (p.x - before) / DT;
@@ -774,7 +947,7 @@ export class World {
   }
 
   private complete(p: Player, a: Action) {
-    const f = floorOf(p) as Floor;
+    const f = floorOf(p)!;
     switch (a.kind) {
       case 'pickup': {
         const it = this.item(a.ref);
@@ -811,6 +984,7 @@ export class World {
         this.events.push({ type: 'disarm', p: p.id, kind: t.kind });
         if (t.kind === 'bin') this.binUsed = true;
         if (t.kind === 'slab') this.slabUsed = true;
+        if (t.kind === 'crate') this.crateUsed = true;
         const it = this.item(t.item);
         if (it && t.kind !== 'glued') {
           it.fill = t.fill;
@@ -833,6 +1007,7 @@ export class World {
       case 'wee': {
         const it = this.heldItem(p);
         if (!it || it.kind !== 'bucket' || it.fill !== 'empty') return;
+        if (a.kind === 'fill' && this.waterOff) return;
         if (a.kind === 'wee') {
           if (p.bladder < 1) return;
           p.bladder = 0;
@@ -844,6 +1019,7 @@ export class World {
         return;
       }
       case 'wash':
+        if (this.waterOff) return;
         p.minging = false;
         p.wet = 0;
         this.events.push({ type: 'washed', p: p.id });
@@ -864,11 +1040,50 @@ export class World {
       case 'arm': {
         const fx = FIXTURES[a.ref];
         if (this.fixtureTrap(fx)) return;
-        const kind: TrapKind = fx.kind === 'bin' ? 'bin' : 'slab';
-        if ((kind === 'bin' && this.binUsed) || (kind === 'slab' && this.slabUsed)) return;
+        const kind: TrapKind = fx.kind === 'bin' ? 'bin' : fx.kind === 'crate' ? 'crate' : 'slab';
+        if ((kind === 'bin' && this.binUsed) || (kind === 'slab' && this.slabUsed) || (kind === 'crate' && this.crateUsed)) return;
         this.addTrap(p, kind, fx.x, fx.floor, fx.id, 'empty', -1, '');
         return;
       }
+      case 'answer': {
+        if (this.phoneRing <= 0) return;
+        this.phoneRing = 0;
+        this.events.push({ type: 'ring', on: false });
+        // Whoever it is knows where the most money is still hiding.
+        let best = -1;
+        let most = 0;
+        this.stash.forEach((coins, i) => {
+          let sum = 0;
+          for (const c of coins) sum += c;
+          if (!this.searched[i] && sum > most) {
+            most = sum;
+            best = i;
+          }
+        });
+        this.tips[p.id] = best;
+        this.events.push({ type: 'tip', p: p.id, spot: best >= 0 ? SPOTS[best].id : '' });
+        return;
+      }
+      case 'stopcock':
+        this.waterOff = !this.waterOff;
+        this.events.push({ type: 'water', on: !this.waterOff, p: p.id });
+        return;
+      case 'chute':
+        // One way only, and not a dignified one.
+        p.where = 'c';
+        p.x = CHUTE_LANDING_X;
+        p.prevX = p.x;
+        this.events.push({ type: 'chute', p: p.id });
+        this.knockDown(p, 'trip', 0.9, 0);
+        return;
+      case 'ride':
+        if (this.trolleyUsed) return;
+        this.trolleyUsed = true;
+        p.riding = true;
+        p.facing = 1;
+        this.dropHeld(p);
+        this.events.push({ type: 'ride', p: p.id, on: true, x: p.x });
+        return;
       case 'set': {
         const it = this.heldItem(p);
         if (!it || it.id !== a.ref) return;
@@ -898,19 +1113,31 @@ export class World {
   private drop(p: Player) {
     const it = this.heldItem(p);
     const f = floorOf(p);
-    if (!it || f < 0) return;
+    if (!it || f === null) return;
     it.state = 'floor';
     it.heldBy = -1;
     it.x = p.x;
-    it.floor = f as Floor;
+    it.floor = f;
     p.held = -1;
     this.events.push({ type: 'drop', p: p.id, item: it.kind });
   }
 
   private shove(p: Player) {
-    if (p.shoveCd > 0 || p.where === 's') return;
+    const f = floorOf(p);
+    if (p.shoveCd > 0 || f === null || p.riding) return;
     const o = this.players[1 - p.id];
-    if (o.where !== p.where || o.stun > 0 || o.grace > 0 || Math.abs(o.x - p.x) > 1.0) return;
+    if (o.where === 'p') {
+      // Give the drainpipe a good rattle from either end, and whoever is on it comes off.
+      const end = f === 0 ? PIPE.x0 : f === 1 ? PIPE.x1 : NaN;
+      if (!(Math.abs(p.x - end) <= 1.0)) return;
+      p.facing = f === 0 ? (PIPE.x0 >= p.x ? 1 : -1) : -1;
+      p.shoveCd = SHOVE_COOLDOWN;
+      p.action = null;
+      this.events.push({ type: 'shove', p: p.id, target: o.id });
+      this.fall(o, p.id);
+      return;
+    }
+    if (o.where !== p.where || o.riding || o.stun > 0 || o.grace > 0 || Math.abs(o.x - p.x) > 1.0) return;
     const dir = o.x === p.x ? p.facing : o.x > p.x ? 1 : -1;
     p.facing = dir;
     p.shoveCd = SHOVE_COOLDOWN;
@@ -923,11 +1150,27 @@ export class World {
     if (o.purse.length > 0) this.scatter(o, 0.0001);
   }
 
+  /** Off the drainpipe and into the flower bed. The higher up, the worse it is. */
+  private fall(p: Player, by: number) {
+    const h = p.climb;
+    p.where = 'g';
+    p.climb = 0;
+    p.x = PIPE.x0 - 0.5;
+    p.prevX = p.x;
+    this.events.push({ type: 'fell', p: p.id, by, height: h });
+    this.knockDown(p, 'fall', 1.2 + h * 0.7, 0.15 + h * 0.08);
+  }
+
   // ---- traps --------------------------------------------------------------------------------
+
+  /** True where a player cannot see much: the cellar always, anywhere when someone else has the lights out. */
+  inTheDark(p: Player, f: Floor): boolean {
+    return f === -1 || (this.lightsOut > 0 && this.lightsBy !== p.id);
+  }
 
   /** Creeping shows what is waiting nearby. In the dark you have to be almost on top of it. */
   private lookForTraps(p: Player, f: Floor) {
-    const range = this.lightsOut > 0 && this.lightsBy !== p.id ? 0.9 : 2.6;
+    const range = this.inTheDark(p, f) ? 0.9 : 2.6;
     for (const t of this.traps) {
       if (t.floor !== f || t.seen[p.id] || Math.abs(t.x - p.x) > range) continue;
       t.seen[p.id] = true;
@@ -1002,6 +1245,7 @@ export class World {
     }
     if (t.kind === 'bin') this.binUsed = true;
     if (t.kind === 'slab') this.slabUsed = true;
+    if (t.kind === 'crate') this.crateUsed = true;
     if (t.kind !== 'puddle') this.traps.splice(this.traps.indexOf(t), 1);
     if (t.kind === 'bucket' && t.fill !== 'empty') {
       this.traps.push({ id: this.nextId++, kind: 'puddle', owner: -1, x: t.x, floor: t.floor, anchor: '', fill: t.fill, item: -1, skin: '', seen: [true, true], live: [true, true], ttl: 18 });
@@ -1018,7 +1262,9 @@ export class World {
         p.wet = 20;
         if (t.fill === 'wee') p.minging = true;
       }
-      dropped = this.knockDown(p, stat.as, stat.stun, stat.drop);
+      // Hitting anything at trolley speed is worse than walking into it.
+      if (p.riding) dropped = this.knockDown(p, 'crash', stat.stun + 1.5, Math.min(0.8, stat.drop + 0.2));
+      else dropped = this.knockDown(p, stat.as, stat.stun, stat.drop);
     } else {
       p.grace = 0.8;
     }
@@ -1028,7 +1274,7 @@ export class World {
       owner: t.owner,
       kind: t.kind,
       fill: t.fill,
-      stunKind: stat.as,
+      stunKind: p.stunKind === 'crash' ? 'crash' : stat.as,
       skin: t.skin,
       x: t.x,
       floor: t.floor,
@@ -1055,6 +1301,10 @@ export class World {
   private knockDown(p: Player, kind: StunKind, stun: number, dropFrac: number): number {
     p.action = null;
     p.push = 0;
+    if (p.riding) {
+      p.riding = false;
+      this.events.push({ type: 'ride', p: p.id, on: false, x: p.x });
+    }
     p.stun = stun;
     p.stunTotal = stun;
     p.stunKind = kind;
@@ -1065,7 +1315,7 @@ export class World {
   private dropHeld(p: Player) {
     const it = this.heldItem(p);
     if (!it) return;
-    const f: Floor = p.where === 'u' ? 1 : 0;
+    const f = nearFloor(p);
     it.state = 'floor';
     it.heldBy = -1;
     it.floor = f;
@@ -1076,7 +1326,7 @@ export class World {
   private scatter(p: Player, frac: number): number {
     if (p.purse.length === 0) return 0;
     const target = p.money * frac;
-    const f: Floor = p.where === 'u' ? 1 : 0;
+    const f = nearFloor(p);
     let total = 0;
     // Shake coins out at random until enough has gone (always at least one).
     while (p.purse.length > 0 && (total === 0 || total < target)) {
@@ -1156,6 +1406,8 @@ export function trapName(t: Trap): string {
       return 'wheelie bin';
     case 'slab':
       return 'loose slab';
+    case 'crate':
+      return 'milk crate';
   }
 }
 

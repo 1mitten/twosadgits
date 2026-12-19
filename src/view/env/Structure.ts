@@ -4,9 +4,9 @@
  * seen end-on, and the cut edges of floors and walls face the camera.
  */
 import * as THREE from 'three';
-import { DOORS, STAIR, STOREY } from '../../sim/House';
+import { DOORS, PIPE, STAIR, STOREY } from '../../sim/House';
 import type { Builder } from './build';
-import { CEIL, DEPTH, DOOR_H, DOOR_Z0, DOOR_Z1, HOUSE_X0, HOUSE_X1, STAIR_Z0, STAIR_Z1, WALL } from './dims';
+import { CEIL, CELLAR_DOOR, CELLAR_X0, DEPTH, DOOR_H, DOOR_Z0, DOOR_Z1, HATCH, HOUSE_X0, HOUSE_X1, PIPE_WIN, STAIR_Z0, STAIR_Z1, WALL } from './dims';
 import type { Mats } from './Materials';
 import type { Registry } from './Registry';
 
@@ -57,10 +57,20 @@ export function buildStructure(b: Builder, m: Mats, reg: Registry) {
   const top = STOREY * 2 - (STOREY - CEIL); // ceiling of the upper rooms
 
   // ---- foundations and floors ----------------------------------------------------------------
-  b.box(m.t('concrete'), HOUSE_X0 - 0.3, -0.45, -0.3, HOUSE_X1 + 0.3, -0.02, DEPTH);
+  // Under the hall and lounge the slab is the cellar's ceiling, with a hole under the stairs for the cellar steps.
+  const found = m.t('concrete');
+  b.box(found, HOUSE_X0 - 0.3, -0.45, -0.3, CELLAR_X0, -0.02, DEPTH);
+  b.box(found, CELLAR_X0, -0.45, -0.3, HATCH.x0, -0.02, DEPTH);
+  b.box(found, HATCH.x1, -0.45, -0.3, HOUSE_X1 + 0.3, -0.02, DEPTH);
+  b.box(found, HATCH.x0, -0.45, -0.3, HATCH.x1, -0.02, STAIR_Z0);
+  b.box(found, HATCH.x0, -0.45, STAIR_Z1, HATCH.x1, -0.02, DEPTH);
   const floor = (mat: THREE.Material, x0: number, x1: number, y: number, z0 = 0, z1 = DEPTH) => b.box(mat, x0, y - 0.02, z0, x1, y, z1);
   floor(m.t('lino', { rough: 0.55 }), 0, 5.5 - WALL / 2, 0);
-  floor(m.t('boards', { rough: 0.6 }), 5.5 - WALL / 2, 10 + WALL / 2, 0);
+  const boards = m.t('boards', { rough: 0.6 });
+  floor(boards, 5.5 - WALL / 2, HATCH.x0, 0);
+  floor(boards, HATCH.x1, 10 + WALL / 2, 0);
+  floor(boards, HATCH.x0, HATCH.x1, 0, 0, STAIR_Z0);
+  floor(boards, HATCH.x0, HATCH.x1, 0, STAIR_Z1, DEPTH);
   floor(m.t('carpetLounge', { rough: 1 }), 10 + WALL / 2, 16, 0);
 
   // Upper floor slab, with a hole for the stairwell.
@@ -116,13 +126,38 @@ export function buildStructure(b: Builder, m: Mats, reg: Registry) {
   // ---- cross walls ---------------------------------------------------------------------------
   const side = m.t('plaster', { rough: 0.95 });
   // Outer end walls: brick outside, plaster inside.
-  wallX(b, brick, -0.25, -0.04, -0.02, top, true);
+  wallX(b, brick, -0.25, -0.04, -0.02, STOREY, true);
   wallX(b, side, -0.04, 0, 0, CEIL, true);
-  b.box(brick, -0.25, CEIL, 0, 0, top, DEPTH);
+  // Brick only where no plaster covers it (the edge of the floor): two faces in one place flicker.
+  b.box(brick, -0.04, CEIL, 0, 0, STOREY, DEPTH);
   wallX(b, brick, 16.04, 16.25, -0.02, top, true);
   wallX(b, side, 16, 16.04, 0, CEIL, true);
-  b.box(brick, 16, CEIL, 0, 16.25, top, DEPTH);
-  b.box(side, -0.04, STOREY, 0, 0, top, DEPTH);
+  b.box(brick, 16, CEIL, 0, 16.04, STOREY, DEPTH);
+  // Upstairs, the garden end has the bathroom's side window in it: the way in from the drainpipe.
+  const pw = PIPE_WIN;
+  for (const [mat, x0, x1] of [
+    [brick, -0.25, -0.04],
+    [side, -0.04, 0],
+  ] as const) {
+    b.box(mat, x0, STOREY, 0, x1, top, pw.z0);
+    b.box(mat, x0, STOREY, pw.z1, x1, top, DEPTH);
+    b.box(mat, x0, STOREY, pw.z0, x1, pw.y0, pw.z1);
+    b.box(mat, x0, pw.y1, pw.z0, x1, top, pw.z1);
+  }
+  b.box(white, -0.36, pw.y0 - 0.05, pw.z0 - 0.06, 0.04, pw.y0, pw.z1 + 0.06);
+  b.box(white, -0.28, pw.y1, pw.z0 - 0.04, 0.02, pw.y1 + 0.05, pw.z1 + 0.04);
+  b.box(white, -0.28, pw.y0, pw.z0 - 0.04, 0.02, pw.y1, pw.z0);
+  b.box(white, -0.28, pw.y0, pw.z1, 0.02, pw.y1, pw.z1 + 0.04);
+  // The sash, pushed right up.
+  b.box(white, -0.2, pw.y1 - 0.5, pw.z0, -0.16, pw.y1 - 0.45, pw.z1);
+  b.box(m.glass(0xdfe8ea, 0.7), -0.185, pw.y1 - 0.45, pw.z0, -0.175, pw.y1, pw.z1);
+  // The drainpipe: cast iron, brackets every so often, a hopper under the gutter.
+  const iron = m.paint(0x23262a, 0.55);
+  const pz = pw.z1 + 0.12;
+  b.rod(iron, -0.32, 0.12, pz, -0.32, top + 0.02, pz, 0.05, 10);
+  b.rod(iron, -0.32, 0.12, pz, PIPE.x0 + 0.08, 0.03, pz, 0.05, 10);
+  for (let y = 0.6; y < top; y += 1.1) b.box(iron, -0.38, y, pz - 0.07, -0.25, y + 0.05, pz + 0.07);
+  b.rbox(iron, -0.32, top - 0.05, pz, 0.2, 0.22, 0.2, 0.03);
   b.box(side, 16, STOREY, 0, 16.04, top, DEPTH);
   for (const x of [5.5, 10]) {
     wallX(b, side, x - WALL / 2, x + WALL / 2, 0, CEIL, true);
@@ -139,7 +174,7 @@ export function buildStructure(b: Builder, m: Mats, reg: Registry) {
     b.box(white, d.x - half, y, DOOR_Z1, d.x + half, y + DOOR_H + t, DOOR_Z1 + t);
     b.box(white, d.x - half, y + DOOR_H, DOOR_Z0, d.x + half, y + DOOR_H + t, DOOR_Z1);
     const outer = d.id === 'back' || d.id === 'front';
-    const colour = d.id === 'front' ? 0x7a1f1f : d.id === 'back' ? 0x3d5a4a : 0xd9d2c0;
+    const colour = d.id === 'front' ? 0x7a1f1f : d.id === 'back' ? 0x3d5a4a : d.id === 'coalhole' ? 0x6a5a48 : 0xd9d2c0;
     addDoorLeaf(m, reg, d.id, d.x, y, DOOR_Z0, DOOR_Z1 - DOOR_Z0 - 0.02, DOOR_H - 0.03, colour, outer, d.id === 'back' ? -1 : 1);
   }
 
@@ -158,7 +193,7 @@ export function buildStructure(b: Builder, m: Mats, reg: Registry) {
   b.box(white, 5.5 + WALL / 2, 2.12, 0, 10 - WALL / 2, 2.16, 0.03);
   b.box(white, 10 + WALL / 2, 2.25, 0, 16, 2.29, 0.03);
 
-  buildStairs(b, m);
+  buildStairs(b, m, reg);
   buildRoof(b, m, top);
 }
 
@@ -196,7 +231,7 @@ export function addDoorLeaf(m: Mats, reg: Registry, id: string, x: number, y: nu
   reg.doors.push({ id, hinge: new THREE.Vector3(x, y, hingeZ), leaf, side });
 }
 
-function buildStairs(b: Builder, m: Mats) {
+function buildStairs(b: Builder, m: Mats, reg: Registry) {
   const steps = 14;
   const rise = STOREY / steps;
   const going = (STAIR.x1 - STAIR.x0) / steps;
@@ -217,7 +252,13 @@ function buildStairs(b: Builder, m: Mats) {
   }
   // Panelled side under the stairs, facing the camera, with the cupboard door in it.
   const shape = new THREE.Shape();
+  // The notch in its bottom edge is the doorway to the cellar steps.
+  const cd = CELLAR_DOOR;
   shape.moveTo(STAIR.x0 + 0.15, 0);
+  shape.lineTo(cd.x0, 0);
+  shape.lineTo(cd.x0, cd.h);
+  shape.lineTo(cd.x1, cd.h);
+  shape.lineTo(cd.x1, 0);
   shape.lineTo(STAIR.x1, 0);
   shape.lineTo(STAIR.x1, STOREY - rise - 0.05);
   shape.lineTo(STAIR.x0 + 0.15, 0);
@@ -233,9 +274,31 @@ function buildStairs(b: Builder, m: Mats) {
       new THREE.Matrix4().compose(new THREE.Vector3((STAIR.x0 + STAIR.x1) / 2, STOREY / 2 + 0.02, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, ang)), new THREE.Vector3(1, 1, 1)),
     );
   }
-  // Cupboard door (the broom and the fuse box live in there).
+  // Cupboard door (the broom lives in there).
   b.box(m.wood(0xbdb6a2, 0.6), 7.55, 0.05, z1, 8.25, 1.02, z1 + 0.025);
   b.sphere(m.metal(0xb9a060, 0.3), 8.17, 0.6, z1 + 0.05, 0.025);
+  // The cellar door: hung on the right, opening inwards, away from the steps that go down to the left behind it.
+  b.box(white, cd.x0 - 0.05, 0, z1, cd.x0, cd.h + 0.05, z1 + 0.02);
+  b.box(white, cd.x1, 0, z1, cd.x1 + 0.05, cd.h + 0.05, z1 + 0.02);
+  b.box(white, cd.x0 - 0.05, cd.h, z1, cd.x1 + 0.05, cd.h + 0.05, z1 + 0.02);
+  const leaf = new THREE.Group();
+  const lw = cd.x1 - cd.x0;
+  const plank = m.wood(0x7a6a52, 0.7);
+  const door = new THREE.Mesh(new THREE.BoxGeometry(lw, cd.h, 0.035), plank);
+  door.position.set(-lw / 2, cd.h / 2, 0);
+  door.castShadow = door.receiveShadow = true;
+  leaf.add(door);
+  for (const y of [0.35, cd.h - 0.35]) {
+    const ledge = new THREE.Mesh(new THREE.BoxGeometry(lw - 0.06, 0.1, 0.02), m.wood(0x65563f, 0.7));
+    ledge.position.set(-lw / 2, y, 0.027);
+    leaf.add(ledge);
+  }
+  const latch = new THREE.Mesh(new THREE.SphereGeometry(0.03, 10, 8), m.metal(0x2a2d31, 0.5));
+  latch.position.set(-lw + 0.08, 0.95, 0.04);
+  leaf.add(latch);
+  leaf.position.set(cd.x1, 0, z1 - 0.02);
+  reg.dynamic.add(leaf);
+  reg.handles.set('cellarDoor', leaf);
 
   // Banister: newel posts, handrail and spindles on the open side.
   const post = (x: number, y: number, h: number) => {

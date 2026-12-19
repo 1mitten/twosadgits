@@ -252,8 +252,9 @@ function garden(b: Builder, m: Mats, reg: Registry) {
 
   // Light over the back door.
   const lampGlow = m.glow(0xffd9a0, 3);
-  b.rbox(m.paint(0x2a2622, 0.5), -0.33, 2.2, 2.9, 0.12, 0.2, 0.12, 0.03);
-  b.sphere(lampGlow, -0.42, 2.25, 2.9, 0.06);
+  // (Over the door itself: the drainpipe and the way up it are to the camera side.)
+  b.rbox(m.paint(0x2a2622, 0.5), -0.33, 2.24, 2.17, 0.12, 0.2, 0.12, 0.03);
+  b.sphere(lampGlow, -0.42, 2.29, 2.17, 0.06);
   reg.lamp({ id: 'backdoor', x: -0.9, y: 2.2, z: 2.6, color: 0xffcf8a, power: 9, distance: 9, house: true, flicker: 'none', glow: lampGlow, glowStrength: 3 });
 }
 
@@ -274,6 +275,11 @@ function frontStep(b: Builder, m: Mats, reg: Registry) {
     b.box(brick, 18.3, 0, z - 0.14, 18.6, 1.05, z + 0.14);
     b.box(m.t('concrete'), 18.26, 1.05, z - 0.18, 18.64, 1.12, z + 0.18);
   }
+  // The coal hole: an iron plate in the path, and under it the chute to the cellar.
+  b.cyl(m.metal(0x2a2d31, 0.65), 17.55, 0.001, 2.2, 0.3, 0.018, 18);
+  b.cyl(m.metal(0x3a3d41, 0.6), 17.55, 0.019, 2.2, 0.22, 0.006, 18);
+  b.box(m.metal(0x1a1c1f, 0.6), 17.45, 0.025, 2.17, 17.65, 0.04, 2.23);
+  reg.fixture('chute', 17.55, 0.15, 2.2);
   // Recycling box, overflowing with cans.
   const rx = 18.3;
   b.box(m.plastic(0x2a5a9a, 0.6), rx - 0.3, 0, 0.55, rx + 0.3, 0.34, 1.0);
@@ -368,6 +374,54 @@ function street(b: Builder, m: Mats, reg: Registry) {
     bin.position.set(21.5, on ? 0.3 : 0, on ? 1.5 : 1.15);
   });
   reg.fixture('bin', 21.5, 0.8, 1.4);
+
+  // Shopping trolley, a long way from any shop. One careful owner.
+  const trolley = new THREE.Group();
+  const wire = m.metal(0xb4b8bc, 0.35);
+  const bar = (w: number, h: number, d: number, x: number, y: number, z: number, mat: THREE.Material = wire) => trolley.add(dyn(new THREE.BoxGeometry(w, h, d), mat, x, y, z));
+  bar(0.86, 0.03, 0.5, 0, 0.36, 0);
+  for (const y of [0.5, 0.64, 0.78]) {
+    bar(0.86, 0.02, 0.02, 0, y, 0.25);
+    bar(0.86, 0.02, 0.02, 0, y, -0.25);
+    bar(0.02, 0.02, 0.5, 0.43, y, 0);
+    bar(0.02, 0.02, 0.5, -0.43, y, 0);
+  }
+  for (let i = 0; i < 7; i++) {
+    bar(0.015, 0.44, 0.015, -0.43 + i * 0.143, 0.57, 0.25);
+    bar(0.015, 0.44, 0.015, -0.43 + i * 0.143, 0.57, -0.25);
+  }
+  for (const sx of [-0.43, 0.43]) for (const sz of [-0.25, 0.25]) bar(0.025, 0.3, 0.025, sx * 0.9, 0.21, sz * 0.9);
+  bar(0.03, 0.03, 0.56, -0.5, 0.92, 0, m.plastic(0xc23a2a, 0.5));
+  for (const sz of [-0.25, 0.25]) bar(0.1, 0.03, 0.03, -0.46, 0.86, sz);
+  for (const sx of [-0.38, 0.38]) {
+    for (const sz of [-0.22, 0.22]) {
+      const wh = dyn(new THREE.CylinderGeometry(0.06, 0.06, 0.035, 10), m.plastic(0x1a1a1c), sx, 0.06, sz);
+      wh.rotation.x = Math.PI / 2;
+      trolley.add(wh);
+    }
+  }
+  trolley.position.set(20.2, 0, 1.5);
+  reg.dynamic.add(trolley);
+  reg.handles.set('trolley', trolley);
+  reg.fixture('trolley', 20.2, 0.95, 1.6);
+
+  // Milk crate by a doorstep (kicked into the path when armed).
+  const crate = new THREE.Group();
+  const blue = m.plastic(0x2a4a9a, 0.6);
+  crate.add(dyn(new THREE.BoxGeometry(0.42, 0.03, 0.32), blue, 0, 0.015, 0));
+  for (const sz of [-0.15, 0.15]) crate.add(dyn(new THREE.BoxGeometry(0.42, 0.26, 0.02), blue, 0, 0.14, sz));
+  for (const sx of [-0.2, 0.2]) crate.add(dyn(new THREE.BoxGeometry(0.02, 0.26, 0.32), blue, sx, 0.14, 0));
+  for (let i = 0; i < 3; i++) {
+    crate.add(dyn(new THREE.CylinderGeometry(0.04, 0.045, 0.22, 8), m.glass(0xe8f0f0, 0.3), -0.12 + i * 0.12, 0.14, -0.05));
+    crate.add(dyn(new THREE.CylinderGeometry(0.02, 0.03, 0.08, 8), m.glass(0xe8f0f0, 0.3), -0.12 + i * 0.12, 0.29, -0.05));
+  }
+  crate.position.set(25.7, 0, 0.5);
+  reg.dynamic.add(crate);
+  reg.rummage.set('fixture:crate', (on) => {
+    crate.position.set(on ? 25.75 : 25.7, on ? 0.14 : 0, on ? 2.2 : 0.5);
+    crate.rotation.set(on ? 0.3 : 0, on ? 0.7 : 0, on ? 1.2 : 0);
+  });
+  reg.fixture('crate', 25.7, 0.4, 0.9);
 
   // Drain grate in the gutter.
   b.box(m.metal(0x3a3d41, 0.7), 24.0, 0.001, DEPTH - 0.3, 24.6, 0.012, DEPTH + 0.1);

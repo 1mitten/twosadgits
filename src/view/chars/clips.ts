@@ -151,6 +151,11 @@ function stunClip(kind: NonNullable<CharState['stunKind']>): ClipName {
       return 'glued';
     case 'bounced':
       return 'stunned';
+    // Off the drainpipe on to your back; out of the trolley on to your face.
+    case 'fall':
+      return 'slip';
+    case 'crash':
+      return 'trip';
   }
 }
 
@@ -185,7 +190,12 @@ function actionClip(action: NonNullable<CharState['action']>): ClipName {
     case 'fuse':
     case 'fill':
     case 'pickup':
+    case 'answer':
+    case 'stopcock':
+    case 'ride':
       return 'set';
+    case 'chute':
+      return 'search';
   }
 }
 
@@ -193,6 +203,8 @@ function actionClip(action: NonNullable<CharState['action']>): ClipName {
 function wanted(s: CharState): ClipName {
   // Being knocked over beats everything: you cannot laugh or search while flat on your back.
   if (s.stunKind !== null) return stunClip(s.stunKind);
+  // Arms in the air all the way down the street.
+  if (s.riding) return 'cheer';
   const emote = emoteClip(s.emote);
   if (emote !== null) return emote;
   if (s.action !== null) return actionClip(s.action);

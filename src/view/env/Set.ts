@@ -5,6 +5,7 @@ import { makeTextures } from './ProceduralTextures';
 import { Registry } from './Registry';
 import { buildInteriors } from './Interiors';
 import { buildOutdoors } from './Outdoors';
+import { buildCellar } from './Cellar';
 import { buildStructure } from './Structure';
 
 export interface GameSet {
@@ -22,6 +23,7 @@ export function buildSet(): GameSet {
   buildStructure(b, mats, reg);
   buildInteriors(b, mats, reg);
   buildOutdoors(b, mats, reg);
+  buildCellar(b, mats, reg);
   group.add(b.finish('house'));
   group.add(reg.dynamic);
   return { group, reg, mats };

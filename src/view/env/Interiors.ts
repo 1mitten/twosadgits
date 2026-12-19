@@ -88,8 +88,8 @@ function kitchen(b: Builder, m: Mats, reg: Registry) {
   const y = 0.88;
   const runs: [number, number][] = [
     [1.08, 2.62],
-    [3.28, 3.35],
-    [4.08, 5.3],
+    [3.28, 3.4],
+    [4.0, 5.3],
   ];
   for (const [x0, x1] of runs) b.box(unit, x0, 0.1, 0.02, x1, y, 0.58);
   b.box(m.paint(0x2a2622, 0.8), 1.08, 0, 0.06, 5.3, 0.1, 0.52);
@@ -142,8 +142,9 @@ function kitchen(b: Builder, m: Mats, reg: Registry) {
   reg.spot('oven', 2.95, 0.5, 0.7);
 
   // Washing machine: the door swings open when searched.
-  b.rbox(white, 3.7, 0, 0.31, 0.6, 0.86, 0.58, 0.02);
-  b.cyl(m.paint(0x1c2230, 0.3), 3.7, 0.24, 0.6, 0.17, 0.02, 20);
+  // It fills its gap up to the worktop: a slit of wallpaper round it shimmers from across the room.
+  b.rbox(white, 3.7, 0, 0.31, 0.6, 0.88, 0.58, 0.02);
+  b.rod(m.paint(0x1c2230, 0.3), 3.7, 0.42, 0.59, 3.7, 0.42, 0.612, 0.17, 20);
   const wdoor = hinged(new THREE.TorusGeometry(0.19, 0.03, 8, 22), chrome, 3.5, 0.42, 0.62, 0.2, 0, 0);
   reg.openable('washer', wdoor, { ry: -1.9 });
   b.box(m.paint(0xc9c4b4, 0.4), 3.42, 0.7, 0.6, 3.98, 0.84, 0.605);
@@ -205,7 +206,7 @@ function hall(b: Builder, m: Mats, reg: Registry) {
   });
   reg.spot('coats', 5.95, 1.2, 0.3);
 
-  // In front of the under-stairs panel: broom, hoover, fuse box, umbrella stand, shoes.
+  // In front of the under-stairs panel: phone, broom, hoover, umbrella stand, shoes. (The cellar door is between the last two.)
   const zp = STAIR_Z1 + 0.03;
   reg.rest('broom', 7.3, 7.32, 0, zp + 0.1, 0.12, 0, 0);
   // Hoover.
@@ -215,17 +216,37 @@ function hall(b: Builder, m: Mats, reg: Registry) {
   b.rod(m.plastic(0x2a2622), 7.9, 0.36, zp + 0.1, 7.84, 1.05, zp + 0.06, 0.02, 6);
   reg.openable('hoover', hinged(new THREE.BoxGeometry(0.22, 0.03, 0.3), m.plastic(0x8a2a20, 0.35), 7.9, 0.385, zp + 0.08, 0, 0, 0.15), { rx: -1.1 });
   reg.spot('hoover', 7.9, 0.45, zp + 0.3);
-  // Fuse box and meter on the panel.
-  b.box(m.paint(0x3a3a38, 0.5), 8.42, 1.25, zp, 8.9, 1.75, zp + 0.1);
-  b.box(m.paint(0x1a1a1c, 0.4), 8.46, 1.52, zp + 0.1, 8.86, 1.7, zp + 0.11);
-  for (let i = 0; i < 6; i++) b.box(m.plastic(i === 2 ? 0xd9442e : 0xe8e4d8), 8.49 + i * 0.06, 1.56, zp + 0.11, 8.53 + i * 0.06, 1.66, zp + 0.13);
-  b.box(m.glass(0xcfd8dc, 0.5), 8.5, 1.3, zp + 0.1, 8.82, 1.46, zp + 0.11);
-  b.rod(m.paint(0x1a1a1c), 8.66, 1.75, zp + 0.05, 8.66, 2.3, zp + 0.05, 0.015, 5);
-  reg.fixture('fuse', 8.65, 1.5, zp + 0.15);
+  // The phone, on a little table at the foot of the stairs. It only ever rings for money.
+  const tz = zp + 0.2;
+  const tw = m.t('woodPine');
+  b.box(tw, 6.62, 0.6, zp + 0.02, 7.08, 0.63, zp + 0.38);
+  for (const [lx, lz] of [
+    [6.65, zp + 0.05],
+    [7.05, zp + 0.05],
+    [6.65, zp + 0.35],
+    [7.05, zp + 0.35],
+  ]) b.rod(tw, lx, 0, lz, lx, 0.6, lz, 0.016, 6);
+  const phone = m.plastic(0x8a1f1f, 0.3);
+  b.rbox(phone, 6.85, 0.63, tz, 0.24, 0.075, 0.2, 0.025);
+  b.cyl(m.plastic(0xe8e4d8, 0.4), 6.85, 0.705, tz + 0.02, 0.055, 0.008, 14);
+  b.rod(m.plastic(0x1a1a1c), 6.74, 0.68, tz - 0.05, 6.6, 0.3, zp + 0.02, 0.006, 4);
+  const handset = new THREE.Group();
+  const bar = new THREE.Mesh(new THREE.BoxGeometry(0.27, 0.035, 0.05), phone);
+  bar.position.y = 0.03;
+  handset.add(bar);
+  for (const sx of [-0.105, 0.105]) {
+    const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.035, 10), phone);
+    cup.position.set(sx, 0.005, 0);
+    handset.add(cup);
+  }
+  handset.position.set(6.85, 0.72, tz - 0.05);
+  reg.dynamic.add(handset);
+  reg.handles.set('phone', handset);
+  reg.fixture('phone', 6.85, 0.8, tz);
   // Umbrella stand.
-  b.cyl(m.metal(0x6a5a3a, 0.5), 9.12, 0, zp + 0.16, 0.12, 0.5, 14, 0.14, true);
-  b.rod(m.paint(0x1a1a1c), 9.16, 0.05, zp + 0.14, 9.2, 0.95, zp + 0.18, 0.012, 5);
-  reg.rest('umbrella', 9.35, 9.1, 0.12, zp + 0.18, 0, 0, 0.08);
+  b.cyl(m.metal(0x6a5a3a, 0.5), 8.38, 0, zp + 0.16, 0.12, 0.5, 14, 0.14, true);
+  b.rod(m.paint(0x1a1a1c), 8.42, 0.05, zp + 0.14, 8.46, 0.95, zp + 0.18, 0.012, 5);
+  reg.rest('umbrella', 8.4, 8.36, 0.12, zp + 0.18, 0, 0, 0.08);
   // Shoe rack with a heap on and around it.
   b.box(m.t('woodPine'), 9.32, 0.18, zp + 0.02, 9.88, 0.2, zp + 0.3);
   b.box(m.t('woodPine'), 9.32, 0, zp + 0.02, 9.34, 0.2, zp + 0.3);
@@ -422,7 +443,7 @@ function bathroom(b: Builder, m: Mats, reg: Registry) {
   // Ceiling globe.
   const globe = m.glow(0xf2f6ff, 2.2);
   b.sphere(globe, 2.8, U + CEIL - 0.12, 1.5, 0.13);
-  reg.lamp({ id: 'bathroom', x: 2.8, y: U + CEIL - 0.75, z: 1.7, color: 0xeaf2ff, power: 11, distance: 9, house: true, flicker: 'none', glow: globe, glowStrength: 2.2 });
+  reg.lamp({ id: 'bathroom', x: 2.8, y: U + CEIL - 0.3, z: 1.5, color: 0xeaf2ff, power: 7.5, distance: 9, house: true, flicker: 'none', glow: globe, glowStrength: 2.2 });
 }
 
 // ---------------------------------------------------------------------------------------------

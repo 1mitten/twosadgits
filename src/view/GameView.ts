@@ -5,11 +5,11 @@
 import * as THREE from 'three';
 import type { QualitySettings } from '../core/Quality';
 import { clamp, clamp01, damp, lerp, smoothstep } from '../core/math';
-import { DOORS, GROUND_MAX, GROUND_MIN, ITEM_SPAWNS, PUB_DOOR_X, SPOTS, STAIR, STOREY, roomAt, type Floor, type ItemKind } from '../sim/House';
-import { LAST_ORDERS, floorOf, heightOf, type Trap, type World } from '../sim/World';
+import { CELLAR_STAIR, DOORS, GROUND_MAX, GROUND_MIN, ITEM_SPAWNS, PIPE, POST_X, PUB_DOOR_X, SPOTS, STAIR, STOREY, TROLLEY_END_X, roomAt, type Floor, type ItemKind } from '../sim/House';
+import { LAST_ORDERS, POST_VALUE, floorOf, heightOf, linkOf, type Trap, type World } from '../sim/World';
 import { CameraRig } from './CameraRig';
 import { restState, type CharState, type CharacterRig, type Emote } from './chars/CharacterRig';
-import { DOOR_H, LANES, STAIR_Z } from './env/dims';
+import { CUT_Z, DOOR_H, LANES, PIPE_Z, STAIR_Z, STAIR_Z1 } from './env/dims';
 import { Lighting } from './env/Lighting';
 import { buildSet, type GameSet } from './env/Set';
 import { Sky } from './env/Sky';
@@ -103,6 +103,12 @@ export class GameView {
   private readonly focus = new THREE.Vector3();
   private flash = 0;
   private pint: THREE.Object3D | null = null;
+  /** Cuts away everything nearer the camera than the front of the house, while you are below ground. */
+  private readonly cutPlane = new THREE.Plane(new THREE.Vector3(0, 0, -1), 1000);
+  private cutZ = 30;
+  /** True while the person playing is down in the cellar. */
+  private below = false;
+  private gloom = 0;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -116,6 +122,8 @@ export class GameView {
     this.particles = new Particles(q.particles);
     this.scene.add(this.particles.points);
     this.doorOpen = this.set.reg.doors.map(() => 0.6);
+    // Always one plane, parked out of the way when not wanted, so no shader is rebuilt mid-match.
+    this.gfx.renderer.clippingPlanes = [this.cutPlane];
     import('three/examples/jsm/environments/RoomEnvironment.js').then(({ RoomEnvironment }) => {
       const pm = new THREE.PMREMGenerator(this.gfx.renderer);
       this.scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -339,6 +347,7 @@ export class GameView {
     this.updateItems(w, dt);
     this.updateCoins(w, dt);
     this.updateTraps(w);
+    this.updateExtras(w, dt);
     for (const f of reg.animated) f(this.t, dt);
 
     // Ghosts: props that outlive their sim object for a beat.
@@ -356,14 +365,22 @@ export class GameView {
       }
     }
 
+    // Below ground, the garden and street in front of the house are cut away, and the earth shows in section.
+    const hp = w.players[this.human];
+    this.below = !this.shot && !!hp && (hp.where === 'c' || (hp.where === 'd' && heightOf(hp) < -0.5));
+    this.cutZ = damp(this.cutZ, this.below ? CUT_Z : 26, this.below ? 7 : 4, realDt);
+    this.cutPlane.constant = this.cutZ > 25 ? 1000 : this.cutZ;
+    this.gloom = damp(this.gloom, this.below ? 1 : 0, 4, realDt);
+    this.lights.gloom = this.gloom * 0.28;
+
     this.follow(w, realDt);
     this.cam.update(realDt);
     this.sky.update(this.t, this.cam.camera);
 
     const me = this.chars[this.human];
-    this.focus.set(this.cam.want.x, 0, 0);
+    this.focus.set(this.cam.want.x, this.below ? -1 : 2, 0);
     const dark = this.lights.darkness;
-    this.lights.update(this.t, dt, this.focus, dark > 0.02 && me ? v.copy(me.headPos).setZ(me.z + 0.6) : null);
+    this.lights.update(this.t, dt, this.focus, (dark > 0.02 || this.gloom > 0.02) && me ? v.copy(me.headPos).setZ(me.z + 0.6) : null);
 
     // Particles: simulate, then add this frame's one-offs.
     const fov = THREE.MathUtils.degToRad(this.cam.camera.fov);
@@ -378,7 +395,7 @@ export class GameView {
     // Lights out only blinds you inside the house.
     const mp = w.players[this.human];
     const indoors = mp.x > -0.2 && mp.x < 16.2;
-    g.uDark.value = dark * (indoors ? 1 : 0.25);
+    g.uDark.value = Math.max(dark * (indoors ? 1 : 0.25), this.gloom * 0.4);
     if (me) {
       v.copy(me.headPos).project(this.cam.camera);
       (g.uPool.value as THREE.Vector3).set(v.x * 0.5 + 0.5, v.y * 0.5 + 0.5, 0.17);
@@ -409,6 +426,7 @@ export class GameView {
       s.stunKind = null;
       s.creeping = false;
       s.onStairs = false;
+      s.riding = false;
       s.groggy = false;
     } else {
       const jump = Math.abs(p.x - p.prevX) > 0.4;
@@ -425,14 +443,35 @@ export class GameView {
       } else {
         tx = sx;
         c.x = Math.abs(tx - c.x) > 0.3 ? damp(c.x, tx, 9, dt) : tx;
-        ty = p.where === 's' ? clamp((c.x - STAIR.x0) / (STAIR.x1 - STAIR.x0), 0, 1) * STOREY : heightOf(p);
-        c.y = p.where === 's' ? ty : damp(c.y, ty, 18, dt);
-        tz = p.where === 's' ? STAIR_Z : LANES[i];
+        tz = LANES[i];
+        if (p.where === 's') {
+          ty = clamp((c.x - STAIR.x0) / (STAIR.x1 - STAIR.x0), 0, 1) * STOREY;
+          c.y = ty;
+          tz = STAIR_Z;
+        } else if (p.where === 'd') {
+          ty = (clamp((c.x - CELLAR_STAIR.x0) / (CELLAR_STAIR.x1 - CELLAR_STAIR.x0), 0, 1) - 1) * STOREY;
+          // Through the door under the stairs first, then down: no sinking into the hall floor on the way.
+          if (c.z > STAIR_Z1 + 0.05 && ty > -1.2) ty = 0;
+          c.y = damp(c.y, ty, 22, dt);
+          tz = STAIR_Z;
+        } else if (p.where === 'p') {
+          // Up the pipe to the sill, then over it and down on to the bathroom floor.
+          const k = clamp01(p.climb / PIPE.height);
+          const over = smoothstep(0.8, 1, k);
+          c.x = lerp(PIPE.x0, PIPE.x1, over);
+          ty = Math.min(1, k / 0.8) * (STOREY + 0.8) - over * 0.8;
+          c.y = damp(c.y, ty, 30, dt);
+          tz = PIPE_Z;
+        } else {
+          // Stood up in the trolley, if that is where they are.
+          ty = heightOf(p) + (p.riding ? 0.36 : 0);
+          c.y = damp(c.y, ty, 18, dt);
+        }
       }
-      c.z = damp(c.z, tz, 9, dt);
+      c.z = damp(c.z, tz, p.where === 'd' ? 16 : 9, dt);
 
       const a = p.action?.kind;
-      if (a === 'search' || a === 'fill' || a === 'wash' || a === 'wee' || a === 'fuse' || a === 'drink') tyaw = Math.PI / 2;
+      if (a === 'search' || a === 'fill' || a === 'wash' || a === 'wee' || a === 'fuse' || a === 'drink' || a === 'answer' || a === 'stopcock') tyaw = Math.PI / 2;
       else tyaw = p.facing > 0 ? 0 : Math.PI;
       // Turn the short way round, through facing the camera.
       let d = tyaw - c.yaw;
@@ -445,7 +484,8 @@ export class GameView {
       c.speed = damp(c.speed, speed, 12, dt);
       s.speed = c.speed < 0.05 ? 0 : c.speed;
       s.creeping = p.creeping && p.stun <= 0;
-      s.onStairs = p.where === 's';
+      s.onStairs = linkOf(p) !== undefined;
+      s.riding = p.riding;
       s.action = p.action ? p.action.kind : null;
       s.actionT = p.action ? clamp01(p.action.t / p.action.dur) : 0;
       s.stunKind = p.stun > 0 ? p.stunKind : null;
@@ -458,17 +498,17 @@ export class GameView {
       s.snapped = p.snapped > 0;
 
       // Footfalls.
-      if (p.stun <= 0 && speed > 0.2) {
+      if (p.stun <= 0 && speed > 0.2 && !p.riding && p.where !== 'p') {
         c.stride += speed * dt;
         const len = p.creeping ? 0.55 : 0.95;
         if (c.stride > len) {
           c.stride -= len;
           const f = floorOf(p);
-          this.onStep(i, surfaceAt(f < 0 ? 0 : (f as Floor), p.x, p.where === 's'), p.creeping, p.wet > 0);
-          if (p.wet > 0 && f >= 0) {
+          this.onStep(i, surfaceAt(f ?? 0, p.x, f === null), p.creeping, p.wet > 0);
+          if (p.wet > 0 && f !== null) {
             v.set(c.x, c.y + 0.03, c.z);
             this.particles.burst(v, { cell: CELL.dot, count: 2, color: 0x9fd0ff, size: [0.05, 0.08], life: [0.3, 0.5], speed: [0.3, 0.8], up: 1, gravity: 6 });
-          } else if (!p.creeping && f >= 0 && speed > 3) {
+          } else if (!p.creeping && f !== null && speed > 3) {
             v.set(c.x - p.facing * 0.2, c.y + 0.05, c.z);
             this.particles.burst(v, { cell: CELL.puff, count: 1, color: 0xd9cdb8, size: [0.12, 0.2], life: [0.3, 0.5], speed: [0.1, 0.3], up: 0.4, drag: 3, grow: 2, alpha: 0.25 });
           }
@@ -505,7 +545,9 @@ export class GameView {
       }
       const trap = w.doorTrap(d.id);
       const rigged = trap?.kind === 'bucket';
-      const rest = rigged ? 0.3 : 0.62;
+      // An outside door stands further open with a bucket on it, so the bucket clears the brickwork.
+      const thick = d.id === 'back' || d.id === 'front' || d.id === 'loo';
+      const rest = rigged ? (thick ? 0.55 : 0.3) : 0.62;
       const target = lerp(rest, 1.5, rigged ? 0 : near);
       this.doorOpen[i] = damp(this.doorOpen[i], target, near > 0.5 ? 10 : 4, dt);
       d.leaf.rotation.y = d.side * this.doorOpen[i];
@@ -517,7 +559,7 @@ export class GameView {
   }
 
   private visibleTrap(t: Trap): boolean {
-    return t.seen[this.human as 0 | 1] || t.owner === this.human || t.kind === 'glued' || t.kind === 'puddle' || t.kind === 'bin' || t.kind === 'slab';
+    return t.seen[this.human as 0 | 1] || t.owner === this.human || t.kind === 'glued' || t.kind === 'puddle' || t.kind === 'bin' || t.kind === 'slab' || t.kind === 'crate';
   }
 
   private updateItems(w: World, dt: number) {
@@ -579,25 +621,32 @@ export class GameView {
         continue;
       }
       g.visible = this.visibleTrap(t);
+      // The trap's own floor: the item still remembers where it was last put down.
+      const ty = t.floor * STOREY;
       switch (t.kind) {
         case 'bucket': {
           const d = reg.doors.find((x) => x.id === t.anchor);
-          const hz = d ? d.hinge.z : 1.62;
-          // On the top edge of the leaf, just clear of the wall, leaning on the frame.
-          g.position.set(t.x + (d ? d.side : 1) * 0.25, fy + DOOR_H - 0.03, hz + 0.55);
+          if (d) {
+            // On the top edge of the leaf, wherever the door has swung to, leaning on the frame.
+            g.position.set(0, DOOR_H - 0.03, 0.72);
+            d.leaf.updateWorldMatrix(true, false);
+            d.leaf.localToWorld(g.position);
+          } else {
+            g.position.set(t.x + 0.25, ty + DOOR_H - 0.03, 2.17);
+          }
           g.rotation.set(0, 0, (d ? d.side : 1) * 0.14);
           break;
         }
         case 'broom':
-          g.position.set(t.x, fy + 0.035, 2.72);
+          g.position.set(t.x, ty + 0.035, 2.72);
           g.rotation.set(-Math.PI / 2, 0, Math.PI / 2);
           break;
         case 'carpet':
-          g.position.set(t.x, fy + 0.012, 2.2);
+          g.position.set(t.x, ty + 0.012, 2.2);
           g.rotation.set(0, 0, 0);
           break;
         case 'nutcracker':
-          g.position.set(t.x, fy, 2.15);
+          g.position.set(t.x, ty, 2.15);
           g.rotation.set(0, 0, 0);
           if (parts.swing) parts.swing.rotation.z = 1.25 + Math.sin(this.t * 1.7) * 0.02;
           break;
@@ -609,7 +658,7 @@ export class GameView {
           break;
         }
         default:
-          g.position.set(t.x, fy + 0.012, 2.25);
+          g.position.set(t.x, ty + 0.012, 2.25);
           g.rotation.set(0, 0.4, 0);
       }
     }
@@ -622,6 +671,12 @@ export class GameView {
       let cv = this.coins.get(c.id);
       if (!cv) {
         cv = { mesh: makeCoin(c.value, this.set.mats), t: 0, spin: ((c.id * 71) % 10) / 10 };
+        if (c.x === POST_X && c.value === POST_VALUE && c.age < 1) {
+          // It came through the letterbox: the coin is taped to a card from somebody's nan.
+          const card = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.006, 0.17), this.set.mats.paint(0xf2efe6, 0.8));
+          card.position.y = -0.008;
+          cv.mesh.add(card);
+        }
         this.props.add(cv.mesh);
         this.coins.set(c.id, cv);
       }
@@ -644,9 +699,11 @@ export class GameView {
     const reg = this.set.reg;
     const live = new Set<number>();
     let bin = w.binUsed;
+    let crate = w.crateUsed;
     let slab = false;
     for (const t of w.traps) {
       if (t.kind === 'bin') bin = true;
+      if (t.kind === 'crate') crate = true;
       if (t.kind === 'slab') slab = true;
       if (t.kind !== 'puddle') continue;
       live.add(t.id);
@@ -668,6 +725,45 @@ export class GameView {
     }
     reg.rummage.get('fixture:bin')?.(bin);
     reg.rummage.get('fixture:slab')?.(slab);
+    reg.rummage.get('fixture:crate')?.(crate);
+  }
+
+  /** The loose things that are neither items nor traps: the phone, the cellar door, the stopcock, the trolley. */
+  private updateExtras(w: World, dt: number) {
+    const h = this.set.reg.handles;
+    const phone = h.get('phone');
+    if (phone) {
+      // Two rings and a rest, like they used to.
+      const ringing = w.phoneRing > 0 && (this.t * 0.8) % 1 < 0.6;
+      const busy = w.players.some((p) => p.action?.kind === 'answer');
+      phone.rotation.z = ringing && !busy ? Math.sin(this.t * 60) * 0.09 : 0;
+      phone.position.y = 0.72 + (ringing && !busy ? Math.abs(Math.sin(this.t * 60)) * 0.012 : 0);
+      phone.visible = !busy;
+    }
+    const door = h.get('cellarDoor');
+    if (door) door.rotation.y = damp(door.rotation.y, w.players.some((p) => p.where === 'd') ? -1.45 : 0, 9, dt);
+    const cock = h.get('stopcock');
+    if (cock) cock.rotation.z = damp(cock.rotation.z, w.waterOff ? Math.PI * 1.5 : 0, 6, dt);
+    const tr = h.get('trolley');
+    if (tr) {
+      const rider = w.players.find((p) => p.riding);
+      const rc = rider ? this.chars[rider.id] : undefined;
+      tr.position.x = rc ? rc.x : w.trolleyX;
+      if (rider) {
+        tr.position.z = LANES[rider.id];
+        tr.position.y = Math.abs(Math.sin(this.t * 34)) * 0.012;
+        tr.rotation.x = 0;
+      } else if (w.trolleyUsed) {
+        // It either ran out of road and stopped, or it met something and is lying on its side.
+        const crashed = w.trolleyX < TROLLEY_END_X - 0.5;
+        tr.rotation.x = damp(tr.rotation.x, crashed ? 1.5 : 0, 9, dt);
+        tr.position.y = damp(tr.position.y, crashed ? 0.27 : 0, 9, dt);
+        if (crashed) tr.position.x = w.trolleyX + 0.9;
+      } else {
+        tr.position.set(w.trolleyX, 0, 1.5);
+        tr.rotation.x = 0;
+      }
+    }
   }
 
   private statusFx(w: World, dt: number) {
@@ -715,8 +811,26 @@ export class GameView {
       }
     }
 
+    // The phone, ringing: rings of sound coming off it, so it can be found from across the house.
+    const phoneAt = reg.fixtures.get('phone');
+    if (w.phoneRing > 0 && phoneAt) {
+      for (let k = 0; k < 2; k++) {
+        const ph = (this.t * 1.4 + k * 0.5) % 1;
+        ps.spot(phoneAt.x, phoneAt.y + 0.05, phoneAt.z + 0.1, CELL.ring, 0.2 + ph * 0.9, 0xfff2b0, (1 - ph) * 0.8);
+      }
+    }
+    // The place the voice on the phone told you about shines from wherever you are.
+    const tip = w.tips[this.human as 0 | 1] ?? -1;
+    if (tip >= 0 && !w.searched[tip]) {
+      const pos = reg.spots.get(SPOTS[tip].id);
+      if (pos) {
+        const tw = 0.5 + 0.5 * Math.sin(this.t * 5);
+        ps.spot(pos.x, pos.y + 0.2 + tw * 0.06, pos.z + 0.15, CELL.twinkle, 0.3 + tw * 0.14, 0xffd23a, 0.95, this.t * 1.5);
+        ps.spot(pos.x, pos.y + 0.2, pos.z + 0.15, CELL.ring, 0.25 + ((this.t * 0.9) % 1) * 0.5, 0xffd23a, 0.6 * (1 - ((this.t * 0.9) % 1)));
+      }
+    }
     // A glint on places still worth searching, close to you.
-    if (mf >= 0 && w.lightsOut <= 0) {
+    if (mf !== null && w.lightsOut <= 0) {
       for (let i = 0; i < SPOTS.length; i++) {
         const s = SPOTS[i];
         if (w.searched[i] || s.floor !== mf) continue;
@@ -758,8 +872,15 @@ export class GameView {
     if (!me) return;
     if (this.overview) {
       want.x = clamp(me.x, 4, 22);
-      want.y = 3.1;
-      want.height = 11.5;
+      want.y = this.below ? 1.5 : 3.1;
+      want.height = this.below ? 12.5 : 11.5;
+      return;
+    }
+    if (this.below) {
+      // The cellar and the floor above it: what is coming down the steps matters more than the bedroom.
+      want.x = clamp(me.x + (p.stun > 0 ? 0 : p.facing * 0.9), 7.5, 14.5);
+      want.y = -0.5;
+      want.height = 6.9;
       return;
     }
     const inHouse = me.x > -1.5 && me.x < 17.5;

@@ -5,8 +5,8 @@
 import * as THREE from 'three';
 import './ui.css';
 import { QUALITY, type DifficultyName, type Options, type QualityName } from '../core/Quality';
-import { STAIR, roomAt, type Floor } from '../sim/House';
-import { CLOSING_TIME, LAST_ORDERS, PINT, floorOf, fmtMoney, itemLabel, type World } from '../sim/World';
+import { LINKS, roomAt, type Link } from '../sim/House';
+import { CLOSING_TIME, LAST_ORDERS, PINT, floorOf, fmtMoney, itemLabel, type Player, type World } from '../sim/World';
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', html = ''): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -72,7 +72,7 @@ export interface LobbyView {
 
 const KEY_ROWS: [string, string][] = [
   ['A D', 'Move'],
-  ['W S', 'Stairs'],
+  ['W S', 'Stairs, cellar, drainpipe'],
   ['E', 'Search, pick up, use, disarm'],
   ['Space', 'Set the thing you are holding'],
   ['Shift', 'Creep'],
@@ -86,6 +86,16 @@ const keysHtml = () => KEY_ROWS.map(([k, t]) => `<div>${k.split(' ').map((x) => 
 
 const KEYS = { interact: 'E', use: 'Space', drop: 'Q', shove: 'F', up: 'W', down: 'S' };
 const PAD = { interact: 'A', use: 'X', drop: 'B', shove: 'Y', up: '↑', down: '↓' };
+
+const WAY_UP: Record<Link['id'], string> = { stairs: 'Upstairs', cellar: 'Up to the hall', pipe: 'Climb the drainpipe' };
+const WAY_DOWN: Record<Link['id'], string> = { stairs: 'Downstairs', cellar: 'Down to the cellar', pipe: 'Down the drainpipe' };
+const ON_THE_WAY: Record<string, string> = { s: 'Stairs', d: 'Cellar steps', p: 'Drainpipe' };
+
+/** The room a player is in, or what they are on between floors. */
+function placeName(p: Player): string {
+  const f = floorOf(p);
+  return f === null ? ON_THE_WAY[p.where] : roomAt(f, p.x).name;
+}
 
 export class Hud {
   readonly root: HTMLDivElement;
@@ -211,7 +221,7 @@ export class Hud {
     const ss = Math.floor(Math.max(0, left) % 60);
     this.time.textContent = `${w.t < LAST_ORDERS ? 'Last orders in' : 'Closing in'} ${mm}:${ss < 10 ? '0' : ''}${ss}`;
     this.time.classList.toggle('late', w.t >= LAST_ORDERS - 30);
-    this.room.textContent = me.where === 's' ? 'Stairs' : roomAt(f as Floor, me.x).name;
+    this.room.textContent = placeName(me);
 
     const held = w.heldItem(me);
     this.handItem.textContent = held ? cap(itemLabel(held)) : me.snapped > 0 ? 'Nothing (ow)' : 'Nothing';
@@ -229,8 +239,14 @@ export class Hud {
       const u = w.useOption(me);
       if (a) rows.push([keys.interact, a.label]);
       if (u) rows.push([keys.use, u.label]);
-      if (me.where === 'g' && Math.abs(me.x - STAIR.x0) < 0.6) rows.push([keys.up, 'Upstairs']);
-      if (me.where === 'u' && Math.abs(me.x - STAIR.x1) < 0.6) rows.push([keys.down, 'Downstairs']);
+      if (me.where === 'p') {
+        rows.push([keys.up, 'Climb']);
+        rows.push([keys.down, 'Back down']);
+      }
+      for (const l of LINKS) {
+        if (f === l.lo.floor && Math.abs(me.x - l.lo.x) < 0.6) rows.push([keys.up, l.id === 'pipe' && !w.canClimb(me) ? 'Drainpipe (hands too wet to grip)' : WAY_UP[l.id]]);
+        if (f === l.hi.floor && Math.abs(me.x - l.hi.x) < 0.6) rows.push([keys.down, l.id === 'pipe' && !w.canClimb(me) ? 'Drainpipe (hands too wet to grip)' : WAY_DOWN[l.id]]);
+      }
       if (held && !u && !a) rows.push([keys.drop, `Drop the ${itemLabel(held)}`]);
     }
     const pk = rows.map((r) => r.join(':')).join('|');
@@ -257,7 +273,7 @@ export class Hud {
     else {
       const leftSide = oppScreen.x < 0.5;
       this.arrow.className = `arrow ${leftSide ? 'l' : 'r'}${you.money >= PINT ? ' funded' : ''}`;
-      const where = you.where === 's' ? 'stairs' : roomAt(floorOf(you) as Floor, you.x).name.toLowerCase();
+      const where = placeName(you).toLowerCase();
       this.arrow.textContent = leftSide ? `◀ ${this.names[you.id]} · ${where}` : `${this.names[you.id]} · ${where} ▶`;
     }
 
