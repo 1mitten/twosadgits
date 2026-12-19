@@ -107,7 +107,7 @@ export class Hud {
 
     this.menu = el('div', 'screen hidden');
     this.pause = el('div', 'screen hidden');
-    this.end = el('div', 'screen hidden');
+    this.end = el('div', 'screen end hidden');
     root.append(this.menu, this.pause, this.end);
   }
 

@@ -494,6 +494,13 @@
   background: radial-gradient(ellipse at center, rgba(10, 8, 6, 0.35), rgba(10, 8, 6, 0.82));
   overflow-y: auto;
 }
+/* The result sits at the top so the two of them can be seen underneath it. */
+.screen.end {
+  align-items: flex-start;
+  padding-top: 3vh;
+  box-sizing: border-box;
+  background: linear-gradient(180deg, rgba(10, 8, 6, 0.6), rgba(10, 8, 6, 0) 62%);
+}
 .panel {
   width: min(760px, 94vw);
   max-height: 96vh;

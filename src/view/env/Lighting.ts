@@ -115,7 +115,9 @@ export class Lighting {
       const fuse = def.house ? 1 - this.dark : 1;
       const level = base * f * fuse * lamp.level;
       light.intensity = def.power * level * 0.7;
-      light.visible = light.intensity > 0.01;
+      // The number of lights switched on never changes (the two just outside the set are still
+      // fading out), so the shaders are compiled once and not again mid-match.
+      light.visible = i < this.q.lamps + 2;
       if (def.glow) def.glow.emissiveIntensity = (def.glowStrength ?? 2) * (0.25 + 0.75 * base) * f * fuse;
     });
 

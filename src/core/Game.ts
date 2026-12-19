@@ -7,8 +7,8 @@ import { Ai } from '../sim/Ai';
 import { DT, fmtMoney, idleCmd, type Cmd, type World as WorldT } from '../sim/World';
 import { World } from '../sim/World';
 import { Hud } from '../ui/Hud';
-import { createBlockCharacter } from '../view/chars/BlockCharacter';
-import type { CharacterRig, Who } from '../view/chars/CharacterRig';
+import type { Who } from '../view/chars/CharacterRig';
+import { createStandIn } from '../view/chars/StandInCharacter';
 import { Director } from '../view/Director';
 import { GameView } from '../view/GameView';
 import { Input } from './Input';
@@ -17,10 +17,6 @@ import { AdaptiveResolution, QUALITY, isQualityName, loadOptions, saveOptions, t
 type State = 'menu' | 'playing' | 'paused' | 'ending' | 'over';
 
 const NAMES: Record<Who, string> = { kev: 'Kev', baz: 'Baz' };
-
-// The code-built lookalikes. Loaded through a glob so a missing file is a fallback, not a build error.
-const standIns = import.meta.glob<{ createStandIn: (who: Who) => CharacterRig }>('../view/chars/StandInCharacter.ts', { eager: true });
-const standIn = Object.values(standIns)[0]?.createStandIn;
 
 export interface DebugFlags {
   seed: number | null;
@@ -86,15 +82,11 @@ export class Game {
 
   // ---- characters ---------------------------------------------------------------------------
 
-  private makeRig(who: Who): CharacterRig {
-    return standIn ? standIn(who) : createBlockCharacter(who);
-  }
-
   /** Player 0 is always the person; the option says which housemate that is. */
   private assignCharacters() {
     const mine = this.options.character;
     this.who = [mine, mine === 'kev' ? 'baz' : 'kev'];
-    for (let i = 0; i < 2; i++) this.view.setCharacter(i, this.makeRig(this.who[i]));
+    for (let i = 0; i < 2; i++) this.view.setCharacter(i, createStandIn(this.who[i]));
     this.director.names = [NAMES[this.who[0]], NAMES[this.who[1]]];
     this.director.voices = [this.who[0] === 'kev' ? 0 : 1, this.who[1] === 'kev' ? 0 : 1];
     this.hud.names = this.director.names;
@@ -160,6 +152,7 @@ export class Game {
     this.hud.show(false);
     this.hud.fade(false);
     if (this.director.human >= 0) this.attract();
+    this.audio.resumeMusic();
     this.hud.showMenu(this.options, this.modelsNote(), {
       start: () => this.start(),
       unlock: () => this.audio.unlock(),
@@ -305,11 +298,11 @@ export class Game {
         }
       }
       if (this.acc > DT * 4) this.acc = 0;
-      if (w.result) {
-        if (this.state === 'playing') this.finish();
-        else this.endAt = this.clock + 4;
-      }
-    } else if (this.state === 'menu' && w.result && this.clock > this.endAt) {
+      if (w.result && this.state === 'menu') this.endAt = this.clock + 4;
+    }
+    // Checked every frame, not only after a step, so a match can never sit finished but unnoticed.
+    if (w.result && this.state === 'playing') this.finish();
+    else if (this.state === 'menu' && w.result && this.clock > this.endAt) {
       this.attract();
     }
     if (this.state === 'ending' && this.clock > this.endAt) this.showResult();

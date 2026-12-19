@@ -239,6 +239,17 @@ export class GameView {
     this.flash = Math.max(this.flash, amount);
   }
 
+  /** The umbrella doing its one job, over a head, before it is binned. */
+  umbrellaUp(player: number) {
+    const c = this.chars[player];
+    if (!c) return;
+    const prop = makeProp('umbrella', this.set.mats);
+    prop.parts.open.visible = true;
+    prop.root.position.set(0, -0.55, 0);
+    c.rig.head.add(prop.root);
+    this.ghosts.push({ obj: prop.root, t: 0, dur: 1.1, swing: null });
+  }
+
   /** The Nutcracker going off: leave the club swinging through for a moment. */
   swingClub(x: number, floor: Floor) {
     const prop = makeProp('nutcracker', this.set.mats);
@@ -481,7 +492,7 @@ export class GameView {
       const trap = w.doorTrap(d.id);
       const rigged = trap?.kind === 'bucket';
       const rest = rigged ? 0.3 : 0.62;
-      const target = lerp(rest, 1.38, rigged ? 0 : near);
+      const target = lerp(rest, 1.5, rigged ? 0 : near);
       this.doorOpen[i] = damp(this.doorOpen[i], target, near > 0.5 ? 10 : 4, dt);
       d.leaf.rotation.y = d.side * this.doorOpen[i];
     });
@@ -558,8 +569,9 @@ export class GameView {
         case 'bucket': {
           const d = reg.doors.find((x) => x.id === t.anchor);
           const hz = d ? d.hinge.z : 1.62;
-          g.position.set(t.x + (d ? d.side : 1) * 0.1, fy + DOOR_H + 0.03, hz + 0.5);
-          g.rotation.set(0, 0, (d ? -d.side : -1) * 0.16);
+          // On the top edge of the leaf, just clear of the wall, leaning on the frame.
+          g.position.set(t.x + (d ? d.side : 1) * 0.25, fy + DOOR_H - 0.03, hz + 0.55);
+          g.rotation.set(0, 0, (d ? d.side : 1) * 0.14);
           break;
         }
         case 'broom':

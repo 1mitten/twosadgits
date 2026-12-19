@@ -19,10 +19,10 @@ export interface QualitySettings {
 }
 
 export const QUALITY: Record<QualityName, QualitySettings> = {
-  low: { name: 'low', maxPixelRatio: 1, msaa: 0, shadows: 1024, lampShadows: false, ao: false, aoSamples: 8, bloom: true, tiltShift: 0.006, particles: 200, lamps: 6 },
-  medium: { name: 'medium', maxPixelRatio: 1.25, msaa: 2, shadows: 2048, lampShadows: false, ao: true, aoSamples: 8, bloom: true, tiltShift: 0.01, particles: 400, lamps: 9 },
-  high: { name: 'high', maxPixelRatio: 1.75, msaa: 4, shadows: 2048, lampShadows: true, ao: true, aoSamples: 12, bloom: true, tiltShift: 0.012, particles: 700, lamps: 12 },
-  ultra: { name: 'ultra', maxPixelRatio: 2, msaa: 4, shadows: 4096, lampShadows: true, ao: true, aoSamples: 16, bloom: true, tiltShift: 0.013, particles: 1000, lamps: 16 },
+  low: { name: 'low', maxPixelRatio: 1, msaa: 0, shadows: 1024, lampShadows: false, ao: false, aoSamples: 8, bloom: true, tiltShift: 0.006, particles: 200, lamps: 5 },
+  medium: { name: 'medium', maxPixelRatio: 1.25, msaa: 2, shadows: 2048, lampShadows: false, ao: true, aoSamples: 8, bloom: true, tiltShift: 0.01, particles: 400, lamps: 7 },
+  high: { name: 'high', maxPixelRatio: 1.75, msaa: 4, shadows: 2048, lampShadows: true, ao: true, aoSamples: 12, bloom: true, tiltShift: 0.012, particles: 700, lamps: 10 },
+  ultra: { name: 'ultra', maxPixelRatio: 2, msaa: 4, shadows: 4096, lampShadows: true, ao: true, aoSamples: 16, bloom: true, tiltShift: 0.013, particles: 1000, lamps: 14 },
 };
 
 export type DifficultyName = 'daft' | 'crafty' | 'git';

@@ -33,7 +33,8 @@ export function makeProp(kind: ItemKind, m: Mats): Prop {
 
   switch (kind) {
     case 'bucket': {
-      const side = m.metal(0x9aa2a8, 0.45);
+      // Galvanised, but not so mirror-like that it goes black indoors.
+      const side = m.paint(0xaeb6bc, 0.42, 0.45);
       side.side = THREE.DoubleSide;
       root.add(mesh(new THREE.CylinderGeometry(0.16, 0.115, 0.27, 18, 1, true), side, 0, 0.135, 0));
       root.add(mesh(new THREE.CylinderGeometry(0.115, 0.115, 0.012, 18), side, 0, 0.006, 0));

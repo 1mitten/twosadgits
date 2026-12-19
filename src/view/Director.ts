@@ -295,6 +295,7 @@ export class Director {
     if (e.blocked) {
       if (e.blocked === 'umbrella') {
         this.sfxAt(vic, 'umbrella');
+        view.umbrellaUp(vic);
         if (e.fill !== 'empty') view.splash(this.at.copy(head).setY(head.y + 0.4), e.fill === 'wee');
         this.hud.pop(vic === me ? 'BROLLY!' : 'HE HAD A BROLLY', this.over(vic), 'big');
       } else {
@@ -413,7 +414,7 @@ export class Director {
         // Nobody made it. Back on the sofa, in front of nothing.
         view.stage(0, 11.55, 0, 1.75, 0, 'slump');
         view.stage(1, 12.5, 0, 1.75, 0, 'slump');
-        view.shot = { x: 13.2, y: 1.45, height: 4.3 };
+        view.shot = { x: 12.6, y: 2.25, height: 4.7 };
         view.cam.snap();
         this.audio.sfx('static');
         this.audio.sting('nobody');
@@ -426,7 +427,7 @@ export class Director {
         view.stage(winner, BAR_X + 0.25, 0, 1.75, -Math.PI / 2, 'drink');
         view.givePint(winner);
         view.stage(loser, PUB_DOOR_X - 0.62, 0, 2.2, 0, 'pressed');
-        view.shot = { x: 42.2, y: 1.85, height: 4.9 };
+        view.shot = { x: 42.0, y: 2.35, height: 5.2 };
         view.cam.snap();
         this.audio.sfx('pour');
         this.audio.sting(winner === me ? 'win' : 'lose');
