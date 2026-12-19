@@ -587,7 +587,12 @@ def import_file(path):
                 _enable_addon("io_scene_gltf2")
             if not _has_op("import_scene", "gltf"):
                 raise PackError("this Blender has no glTF importer; enable the glTF add-on in Preferences")
-            result = bpy.ops.import_scene.gltf(filepath=path)
+            # Newer importers add an "Icosphere" mesh to draw the bones with. It is not part of
+            # the model, and counting it made the model measure a metre too tall.
+            extra = {}
+            if "disable_bone_shape" in bpy.ops.import_scene.gltf.get_rna_type().properties:
+                extra["disable_bone_shape"] = True
+            result = bpy.ops.import_scene.gltf(filepath=path, **extra)
     except RuntimeError as err:
         raise PackError("Blender could not import %s: %s" % (path, str(err).strip()))
     if "FINISHED" not in result:
