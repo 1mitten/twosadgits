@@ -88,8 +88,8 @@ function kitchen(b: Builder, m: Mats, reg: Registry) {
   const y = 0.88;
   const runs: [number, number][] = [
     [1.08, 2.62],
-    [3.28, 3.35],
-    [4.08, 5.3],
+    [3.28, 3.4],
+    [4.0, 5.3],
   ];
   for (const [x0, x1] of runs) b.box(unit, x0, 0.1, 0.02, x1, y, 0.58);
   b.box(m.paint(0x2a2622, 0.8), 1.08, 0, 0.06, 5.3, 0.1, 0.52);
@@ -142,8 +142,9 @@ function kitchen(b: Builder, m: Mats, reg: Registry) {
   reg.spot('oven', 2.95, 0.5, 0.7);
 
   // Washing machine: the door swings open when searched.
-  b.rbox(white, 3.7, 0, 0.31, 0.6, 0.86, 0.58, 0.02);
-  b.cyl(m.paint(0x1c2230, 0.3), 3.7, 0.24, 0.6, 0.17, 0.02, 20);
+  // It fills its gap up to the worktop: a slit of wallpaper round it shimmers from across the room.
+  b.rbox(white, 3.7, 0, 0.31, 0.6, 0.88, 0.58, 0.02);
+  b.rod(m.paint(0x1c2230, 0.3), 3.7, 0.42, 0.59, 3.7, 0.42, 0.612, 0.17, 20);
   const wdoor = hinged(new THREE.TorusGeometry(0.19, 0.03, 8, 22), chrome, 3.5, 0.42, 0.62, 0.2, 0, 0);
   reg.openable('washer', wdoor, { ry: -1.9 });
   b.box(m.paint(0xc9c4b4, 0.4), 3.42, 0.7, 0.6, 3.98, 0.84, 0.605);
@@ -422,7 +423,7 @@ function bathroom(b: Builder, m: Mats, reg: Registry) {
   // Ceiling globe.
   const globe = m.glow(0xf2f6ff, 2.2);
   b.sphere(globe, 2.8, U + CEIL - 0.12, 1.5, 0.13);
-  reg.lamp({ id: 'bathroom', x: 2.8, y: U + CEIL - 0.75, z: 1.7, color: 0xeaf2ff, power: 11, distance: 9, house: true, flicker: 'none', glow: globe, glowStrength: 2.2 });
+  reg.lamp({ id: 'bathroom', x: 2.8, y: U + CEIL - 0.3, z: 1.5, color: 0xeaf2ff, power: 7.5, distance: 9, house: true, flicker: 'none', glow: globe, glowStrength: 2.2 });
 }
 
 // ---------------------------------------------------------------------------------------------

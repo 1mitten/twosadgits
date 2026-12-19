@@ -505,7 +505,9 @@ export class GameView {
       }
       const trap = w.doorTrap(d.id);
       const rigged = trap?.kind === 'bucket';
-      const rest = rigged ? 0.3 : 0.62;
+      // An outside door stands further open with a bucket on it, so the bucket clears the brickwork.
+      const thick = d.id === 'back' || d.id === 'front' || d.id === 'loo';
+      const rest = rigged ? (thick ? 0.55 : 0.3) : 0.62;
       const target = lerp(rest, 1.5, rigged ? 0 : near);
       this.doorOpen[i] = damp(this.doorOpen[i], target, near > 0.5 ? 10 : 4, dt);
       d.leaf.rotation.y = d.side * this.doorOpen[i];
@@ -579,25 +581,32 @@ export class GameView {
         continue;
       }
       g.visible = this.visibleTrap(t);
+      // The trap's own floor: the item still remembers where it was last put down.
+      const ty = t.floor * STOREY;
       switch (t.kind) {
         case 'bucket': {
           const d = reg.doors.find((x) => x.id === t.anchor);
-          const hz = d ? d.hinge.z : 1.62;
-          // On the top edge of the leaf, just clear of the wall, leaning on the frame.
-          g.position.set(t.x + (d ? d.side : 1) * 0.25, fy + DOOR_H - 0.03, hz + 0.55);
+          if (d) {
+            // On the top edge of the leaf, wherever the door has swung to, leaning on the frame.
+            g.position.set(0, DOOR_H - 0.03, 0.72);
+            d.leaf.updateWorldMatrix(true, false);
+            d.leaf.localToWorld(g.position);
+          } else {
+            g.position.set(t.x + 0.25, ty + DOOR_H - 0.03, 2.17);
+          }
           g.rotation.set(0, 0, (d ? d.side : 1) * 0.14);
           break;
         }
         case 'broom':
-          g.position.set(t.x, fy + 0.035, 2.72);
+          g.position.set(t.x, ty + 0.035, 2.72);
           g.rotation.set(-Math.PI / 2, 0, Math.PI / 2);
           break;
         case 'carpet':
-          g.position.set(t.x, fy + 0.012, 2.2);
+          g.position.set(t.x, ty + 0.012, 2.2);
           g.rotation.set(0, 0, 0);
           break;
         case 'nutcracker':
-          g.position.set(t.x, fy, 2.15);
+          g.position.set(t.x, ty, 2.15);
           g.rotation.set(0, 0, 0);
           if (parts.swing) parts.swing.rotation.z = 1.25 + Math.sin(this.t * 1.7) * 0.02;
           break;
@@ -609,7 +618,7 @@ export class GameView {
           break;
         }
         default:
-          g.position.set(t.x, fy + 0.012, 2.25);
+          g.position.set(t.x, ty + 0.012, 2.25);
           g.rotation.set(0, 0.4, 0);
       }
     }

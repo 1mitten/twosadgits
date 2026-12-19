@@ -118,10 +118,11 @@ export function buildStructure(b: Builder, m: Mats, reg: Registry) {
   // Outer end walls: brick outside, plaster inside.
   wallX(b, brick, -0.25, -0.04, -0.02, top, true);
   wallX(b, side, -0.04, 0, 0, CEIL, true);
-  b.box(brick, -0.25, CEIL, 0, 0, top, DEPTH);
+  // Brick only where no plaster covers it (the edge of the floor): two faces in one place flicker.
+  b.box(brick, -0.04, CEIL, 0, 0, STOREY, DEPTH);
   wallX(b, brick, 16.04, 16.25, -0.02, top, true);
   wallX(b, side, 16, 16.04, 0, CEIL, true);
-  b.box(brick, 16, CEIL, 0, 16.25, top, DEPTH);
+  b.box(brick, 16, CEIL, 0, 16.04, STOREY, DEPTH);
   b.box(side, -0.04, STOREY, 0, 0, top, DEPTH);
   b.box(side, 16, STOREY, 0, 16.04, top, DEPTH);
   for (const x of [5.5, 10]) {
