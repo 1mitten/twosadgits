@@ -43,6 +43,8 @@ export class Registry {
   readonly doors: DoorDef[] = [];
   /** Things that move on their own: washing on the line, the telly picture, the pub sign. */
   readonly animated: ((t: number, dt: number) => void)[] = [];
+  /** Loose objects the game view moves by name: the phone's handset, the trolley, the cellar door. */
+  readonly handles = new Map<string, THREE.Object3D>();
   /** Loose objects that are not part of the merged set (door leaves, drawers that open…). */
   readonly dynamic = new THREE.Group();
 

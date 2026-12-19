@@ -13,7 +13,7 @@ function hand(w: World, p: Player, kind: ItemKind, fill: Fill = 'empty') {
   return it;
 }
 
-function place(p: Player, x: number, where: 'g' | 'u' = 'g') {
+function place(p: Player, x: number, where: 'g' | 'u' | 'c' = 'g') {
   p.x = x;
   p.prevX = x;
   p.where = where;
@@ -327,7 +327,7 @@ describe('money and the pub', () => {
 describe('fixtures', () => {
   test('the fuse box puts the lights out, then they come back', () => {
     const w = fresh();
-    place(w.players[0], 8.65);
+    place(w.players[0], 9.5, 'c');
     let ev = run(w, 1, { interact: true });
     expect(ev.some((e) => e.type === 'lights' && !e.on)).toBe(true);
     expect(w.lightsOut).toBeGreaterThan(10);

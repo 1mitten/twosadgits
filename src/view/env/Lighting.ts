@@ -24,6 +24,8 @@ export class Lighting {
   private dusk = 0;
   private dark = 0;
   private darkTarget = 0;
+  /** How dark it is where the player is for reasons other than the fuse (the cellar), 0…1. */
+  gloom = 0;
   /** A torch for the player when the fuse has gone. */
   readonly torch = new THREE.PointLight(0xffe2b0, 0, 6, 1.6);
 
@@ -103,7 +105,10 @@ export class Lighting {
 
     // Lamps: weak against daylight, dominant at night. Only the nearest few are lit at once.
     const base = THREE.MathUtils.lerp(0.62, 1, THREE.MathUtils.smoothstep(k, 0, 0.7));
-    const order = [...this.lamps].sort((a, b) => Math.abs(a.def.pos.x - focus.x) - Math.abs(b.def.pos.x - focus.x));
+    // Lamps below ground only count while the view is below ground, and then they come first.
+    const under = focus.y < 0;
+    const far = (l: Lamp) => Math.abs(l.def.pos.x - focus.x) + (l.def.pos.y < 0 === under ? 0 : 60);
+    const order = [...this.lamps].sort((a, b) => far(a) - far(b));
     order.forEach((lamp, i) => {
       const { def, light } = lamp;
       const on = i < this.q.lamps ? 1 : 0;
@@ -121,9 +126,10 @@ export class Lighting {
       if (def.glow) def.glow.emissiveIntensity = (def.glowStrength ?? 2) * (0.25 + 0.75 * base) * f * fuse;
     });
 
-    if (torchAt && this.dark > 0.02) {
+    const murk = Math.max(this.dark, this.gloom);
+    if (torchAt && murk > 0.02) {
       this.torch.position.copy(torchAt);
-      this.torch.intensity = 9 * this.dark;
+      this.torch.intensity = 9 * murk;
     } else {
       this.torch.intensity = 0;
     }

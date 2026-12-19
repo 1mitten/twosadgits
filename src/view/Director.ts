@@ -27,6 +27,8 @@ const HIT_WORD: Record<StunKind, string[]> = {
   glued: ['STUCK!', 'IT IS GLUED, YOU PLUM'],
   trip: ['OOF!', 'WALLOP!'],
   bounced: ['SLING YER HOOK', 'NOT TONIGHT'],
+  fall: ['TIMBER!', 'GRAVITY, THAT IS', 'MIND THE BEGONIAS'],
+  crash: ['CRASH!', 'WRITE-OFF!', 'NO CLAIMS BONUS'],
 };
 
 const HIT_SFX: Record<StunKind, Sfx> = {
@@ -40,6 +42,8 @@ const HIT_SFX: Record<StunKind, Sfx> = {
   glued: 'glue',
   trip: 'trip',
   bounced: 'bounced',
+  fall: 'tumble',
+  crash: 'tumble',
 };
 
 export class Director {
@@ -56,6 +60,8 @@ export class Director {
   private slowUntil = 0;
   private slowTo = 1;
   private timers: { at: number; fn: () => void }[] = [];
+  private ringing = false;
+  private ringT = 0;
   private camUntil = 0;
   private rummageT = 0;
   private wordSeed = 0;
@@ -227,9 +233,62 @@ export class Director {
           if (me < 0) break;
           this.audio.sfx(e.on ? 'fuseOn' : 'fuseOff');
           if (!e.on) {
-            this.hud.banner('LIGHTS OUT', e.p === me ? 'He cannot see a thing. Nor, admittedly, can you.' : `${this.names[e.p]} has been at the fuse box.`, e.p !== me);
+            if (e.p < 0) this.hud.banner('POWER CUT', 'The whole street is out. Nobody can see a thing.', true);
+            else this.hud.banner('LIGHTS OUT', e.p === me ? 'He cannot see a thing. Nor, admittedly, can you.' : `${this.names[e.p]} has been at the fuse box in the cellar.`, e.p !== me);
             if (e.p !== me) this.say(me, 'oi');
           }
+          break;
+        case 'water':
+          if (me < 0) break;
+          this.sfxAt(e.p, e.on ? 'fill' : 'disarm');
+          if (e.on) this.hud.feed(e.p === me ? 'Water back on.' : `${this.names[e.p]} has turned the water back on.`);
+          else this.hud.feed(e.p === me ? 'Water off. No filling buckets, no washing, for anybody.' : `${this.names[e.p]} has turned the water off at the stopcock. It is in the cellar.`, e.p !== me);
+          break;
+        case 'post':
+          if (me < 0) break;
+          this.audio.sfx('doorSlam', 0, 0.5);
+          this.hud.banner('THE POST!', `Something from your nan has landed on the doormat. It rattles.`);
+          break;
+        case 'ring':
+          if (me < 0) break;
+          this.ringing = e.on;
+          if (e.on) this.hud.banner('THE PHONE!', 'In the hall. Answer it: it might be about money.');
+          break;
+        case 'tip': {
+          if (me < 0) break;
+          const spot = SPOTS.find((s) => s.id === e.spot);
+          if (e.p === me) {
+            this.audio.sfx('funded', 0, 0.6);
+            this.hud.banner(spot ? `"TRY THE ${spot.name.toUpperCase()}"` : '"THERE IS NOWT LEFT, LOVE"', spot ? 'Click. Whoever it was, they sounded sure.' : 'Click.');
+          } else this.hud.feed(`${this.names[e.p]} got to the phone first. He looks pleased with himself.`, true);
+          break;
+        }
+        case 'fell': {
+          this.tally[e.p].hits++;
+          if (e.by >= 0) this.tally[e.by].landed++;
+          if (me < 0) break;
+          this.sfxAt(e.p, 'tumble');
+          this.say(e.p, 'yelp');
+          this.hud.pop(this.word(HIT_WORD.fall), this.over(e.p), 'big', 1.6);
+          this.view.dust(this.at.copy(this.view.headOf(e.p)).setY(0.1), 10);
+          if (this.view.screenOf(e.p, this.scr).on) this.view.cam.addShake(0.4 + e.height * 0.15);
+          this.hud.feed(e.p === me ? `${this.names[e.by]} shook you off the drainpipe.` : `${this.names[e.p]} came off the drainpipe. You may have helped.`, e.p === me);
+          break;
+        }
+        case 'chute':
+          if (me < 0) break;
+          this.sfxAt(e.p, 'tumble', 0.7);
+          if (e.p === me) this.hud.pop('WHEEE— OOF', this.over(e.p), 'big', 1.2);
+          this.view.dust(this.at.copy(this.view.headOf(e.p)).setY(this.view.headOf(e.p).y - 1.3), 12);
+          break;
+        case 'ride':
+          if (me < 0) break;
+          if (e.on) {
+            this.sfxAt(e.p, 'swing');
+            this.say(e.p, 'cackle');
+            if (e.p === me) this.hud.pop('NO BRAKES', this.over(e.p), 'big', 1.4);
+            else this.hud.feed(`${this.names[e.p]} is in the shopping trolley. Put something in his way.`, true);
+          } else this.sfxAt(e.p, 'drop');
           break;
         case 'funded':
           if (me < 0) break;
@@ -445,6 +504,14 @@ export class Director {
   /** Real time. Runs timers and eases the clock. */
   update(realDt: number, w: World, music: MusicState) {
     this.clock += realDt;
+    // The phone: two rings and a rest, for as long as nobody picks it up.
+    if (this.ringing && w.phoneRing > 0 && this.human >= 0) {
+      this.ringT -= realDt;
+      if (this.ringT <= 0) {
+        this.ringT = 1.25;
+        for (const d of [0, 0.09, 0.18, 0.27, 0.45, 0.54, 0.63, 0.72]) this.timers.push({ at: this.clock + d, fn: () => this.audio.sfx('ting', 0, 0.55) });
+      }
+    } else this.ringT = 0;
     for (let i = 0; i < this.timers.length; i++) {
       if (this.timers[i].at <= this.clock) {
         const t = this.timers[i];

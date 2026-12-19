@@ -17,6 +17,8 @@ export interface CharState {
   speed: number;
   creeping: boolean;
   onStairs: boolean;
+  /** In the shopping trolley. */
+  riding: boolean;
   /** What the hands are busy with, and how far through it is (0…1). */
   action: ActionKind | null;
   actionT: number;
@@ -41,6 +43,7 @@ export const restState = (): CharState => ({
   speed: 0,
   creeping: false,
   onStairs: false,
+  riding: false,
   action: null,
   actionT: 0,
   stunKind: null,

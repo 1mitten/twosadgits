@@ -25,7 +25,7 @@ Then open the address it prints.
 | Key | Does |
 | --- | --- |
 | `A` `D` or arrows | Move |
-| `W` `S` | Up and down the stairs |
+| `W` `S` | Up and down the stairs, the cellar steps and the drainpipe |
 | `E` | Search, pick up, use a tap or toilet, disarm a trap |
 | `Space` | Set the thing you are carrying |
 | `Shift` | Creep |
@@ -63,17 +63,40 @@ d-pad to move, **A** to press).
 | Bucket | On top of a door | Empty: a bonk and a bucket on the head. Fill it at a sink, bath or the garden tap for a soaking. Fill it at a toilet (with a full bladder) and he stinks until he washes, and the pub will not have him. |
 | Broom, rake | On the floor | Handle to the face. |
 | Carpet runner | On the floor | Feet go from under him. At the top of the stairs he goes down the lot. |
-| The Nutcracker | A door frame, the banister or the washing line | A golf club on a string. There is one, in the shed. It takes four seconds to rig. |
+| The Nutcracker | A door frame, the banister, the washing line or the lamp post | A golf club on a string. There is one, in the shed. It takes four seconds to rig. |
 | Mousetrap | Inside a place you can search | The next hand in there cannot search or carry for a while. |
 | Soap | On the floor | A small slip. Quick to drop. |
 | Superglue | On the floor | Glues a 50p down. He will try to pick it up. |
 | Umbrella | Just carry it | Takes one bucket for you. |
 | Cricket box | Put it on | Takes one Nutcracker for you. |
 
-Also about the house: the **fuse box** under the stairs (lights out for fifteen seconds), flat
-**lager** in the fridge (fills the bladder at once), the **bath** and the **garden hose** (wash
-off the stink), and on the street a **wheelie bin** to tip over and a **loose paving slab** to
-prop up.
+Also about the house: flat **lager** in the fridge (fills the bladder at once), and the **bath**
+and the **garden hose** (wash off the stink).
+
+### Ways round
+
+- **The stairs** in the hall.
+- **The drainpipe** by the back door goes up to the bathroom window in half the time. A shove from
+  either end shakes whoever is on it into the flower bed, and wet hands will not grip it.
+- **The cellar** is down the steps behind the door under the stairs. It is always dark down
+  there: creeping only shows a trap from right on top of it. The **fuse box** is there (lights out
+  for fifteen seconds), and the **stopcock** (no filling buckets and no washing until somebody
+  turns it back on), and a **coin meter** with the biggest coin in the house in it.
+- **The coal chute**, under the iron plate on the front path, drops you into the cellar. There is
+  no going back up it.
+
+### Things that happen
+
+- **The post** comes twice, with 50p from somebody's nan. It lands on the mat inside the front door.
+- **The phone** in the hall rings once. Hold `E` for three seconds to answer, and the voice says
+  which hiding place has the most money left in it.
+- **A power cut**, late on, puts the whole house in the dark for both of you.
+
+### The street
+
+A **wheelie bin** to tip over, a **milk crate** to kick into the path and a **loose paving slab**
+to prop up. There is also a **shopping trolley**: ride it and you are at the pub in half the
+time, but it stops for nothing, and hitting anything at that speed is worse than walking into it.
 
 ## Your own characters
 

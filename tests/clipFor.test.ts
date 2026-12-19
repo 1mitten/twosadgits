@@ -99,6 +99,8 @@ describe('clipFor: mappings', () => {
       trip: 'trip',
       glued: 'glued',
       bounced: 'stunned',
+      fall: 'slip',
+      crash: 'trip',
     };
     for (const [kind, name] of Object.entries(want) as [StunKind, ClipName][]) {
       expect(clip({ stunKind: kind }), kind).toBe(name);
@@ -127,6 +129,10 @@ describe('clipFor: mappings', () => {
       wee: 'wee',
       wash: 'wash',
       drink: 'drink',
+      answer: 'set',
+      stopcock: 'set',
+      ride: 'set',
+      chute: 'search',
     };
     for (const [kind, name] of Object.entries(want) as [ActionKind, ClipName][]) {
       expect(clip({ action: kind }), kind).toBe(name);

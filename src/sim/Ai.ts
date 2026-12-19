@@ -4,8 +4,8 @@
  * trap if the rules have shown it one (by creeping) or if it watched you set it.
  */
 import { Rng } from '../core/rng';
-import { ANCHORS, BAR_X, DOORS, FIXTURES, SPOTS, STAIR, type Floor } from './House';
-import { PINT, floorOf, idleCmd, type Cmd, type Item, type Player, type SimEvent, type Trap, type World } from './World';
+import { ANCHORS, BAR_X, DOORS, FIXTURES, LINKS, PIPE, SPOTS, STAIR, TROLLEY_END_X, type Floor, type Link } from './House';
+import { PINT, PIPE_SPEED, RUN_SPEED, floorOf, idleCmd, linkOf, nearFloor, type Cmd, type Item, type Player, type SimEvent, type Trap, type World } from './World';
 
 export type Difficulty = 'daft' | 'crafty' | 'git';
 
@@ -43,22 +43,55 @@ type Goal =
   | { kind: 'fill'; item: number; fixture: number }
   | { kind: 'wash'; fixture: number }
   | { kind: 'fuse' }
+  | { kind: 'phone' }
+  /** Tip the bin, kick the crate or prop the slab across the way to the pub. */
+  | { kind: 'arm'; fixture: number }
+  /** Go and turn the stopcock: `on` is how the water should end up. */
+  | { kind: 'water'; on: boolean }
   | { kind: 'hunt' };
 
 /** Good places to leave something on the floor, by floor. */
 const CHOKE: Record<Floor, readonly number[]> = {
+  [-1]: [9.0, 13.4],
   0: [-2.8, 4.0, 8.9, 11.4, 17.3, 24],
   1: [4.6, 7.0, 11.6],
 };
 
-const STAIR_COST = (STAIR.x1 - STAIR.x0) * 1.5;
+/** What a way between floors costs, in metres of running. The pipe is slow; stairs are half as slow again as a floor. */
+const linkCost = (l: Link) => (l.on === 'p' ? (PIPE.height / PIPE_SPEED) * RUN_SPEED : Math.abs(l.hi.x - l.lo.x) * 1.5);
 
-export function pathDist(af: Floor, ax: number, bf: Floor, bx: number): number {
-  if (af === bf) return Math.abs(ax - bx);
-  const aEnd = af === 0 ? STAIR.x0 : STAIR.x1;
-  const bEnd = bf === 0 ? STAIR.x0 : STAIR.x1;
-  return Math.abs(ax - aEnd) + STAIR_COST + Math.abs(bx - bEnd);
+/** The shortest way from one place to another: how far it is, and which stairs, steps or pipe to take first. */
+export function route(af: Floor, ax: number, bf: Floor, bx: number, pipe = true): { dist: number; link: Link | null; up: boolean } {
+  const up = bf > af;
+  if (af === bf) return { dist: Math.abs(ax - bx), link: null, up };
+  let best: { dist: number; link: Link | null; up: boolean } = { dist: Infinity, link: null, up };
+  for (const l of LINKS) {
+    if (l.on === 'p' && !pipe) continue;
+    const from = up ? l.lo : l.hi;
+    const to = up ? l.hi : l.lo;
+    if (from.floor !== af || (up ? to.floor > bf : to.floor < bf)) continue;
+    const d = Math.abs(ax - from.x) + linkCost(l) + route(to.floor, to.x, bf, bx, pipe).dist;
+    if (d < best.dist) best = { dist: d, link: l, up };
+  }
+  return best;
 }
+
+export function pathDist(af: Floor, ax: number, bf: Floor, bx: number, pipe = true): number {
+  return route(af, ax, bf, bx, pipe).dist;
+}
+
+/** Whether a thing in the street can still be put in somebody's way. */
+function armable(w: World, i: number): boolean {
+  const fx = FIXTURES[i];
+  const used = fx.kind === 'bin' ? w.binUsed : fx.kind === 'crate' ? w.crateUsed : fx.kind === 'slab' ? w.slabUsed : true;
+  return !used && !w.traps.some((t) => t.anchor === fx.id);
+}
+
+/** Nobody needs to creep to see a wheelie bin lying across the pavement. */
+const IN_PLAIN_SIGHT: ReadonlySet<string> = new Set(['bin', 'slab', 'crate']);
+
+const PHONE = FIXTURES.findIndex((x) => x.kind === 'phone');
+const STOPCOCK = FIXTURES.findIndex((x) => x.kind === 'stopcock');
 
 export class Ai {
   private rng: Rng;
@@ -75,6 +108,8 @@ export class Ai {
   private doorMood = new Map<string, boolean>();
   private wantFill: 'no' | 'water' | 'wee' = 'no';
   private fillFor = -1;
+  /** The spot the voice on the phone said to look in, or -1. */
+  private tip = -1;
 
   constructor(
     readonly id: 0 | 1,
@@ -101,6 +136,8 @@ export class Ai {
         if (e.type === 'sprung') this.suspects = this.suspects.filter((s) => !(s.floor === e.floor && Math.abs(s.x - e.x) < 0.5));
       } else if (e.type === 'snapped') {
         this.badSpots.delete(e.spot);
+      } else if (e.type === 'tip' && e.p === this.id) {
+        this.tip = SPOTS.findIndex((s) => s.id === e.spot);
       }
     }
   }
@@ -143,13 +180,27 @@ export class Ai {
     const g = this.goal;
     if (!g) return cmd;
 
+    // Halfway up the drainpipe, are you? Shame if somebody were to rattle it.
+    const mf0 = floorOf(me);
+    if (this.prof.shoves && me.shoveCd <= 0 && you.where === 'p' && ((mf0 === 0 && Math.abs(me.x - PIPE.x0) < 0.95) || (mf0 === 1 && Math.abs(me.x - PIPE.x1) < 0.95))) {
+      cmd.shove = true;
+    }
+    // With the money in hand, the trolley is the quick way down the street, if nothing is known to be in its way.
+    if (g.kind === 'pub') {
+      const o = w.interactOption(me);
+      if (o && o.kind === 'ride' && !w.traps.some((t) => t.floor === 0 && (t.seen[this.id] || IN_PLAIN_SIGHT.has(t.kind)) && t.kind !== 'mousetrap' && t.x > me.x && t.x < TROLLEY_END_X)) {
+        cmd.interact = true;
+        return cmd;
+      }
+    }
+
     // A shove, when you are standing next to something nasty.
-    if (this.prof.shoves && me.shoveCd <= 0 && me.where === you.where && me.where !== 's' && Math.abs(you.x - me.x) < 0.95 && you.stun <= 0 && you.grace <= 0) {
+    if (this.prof.shoves && me.shoveCd <= 0 && me.where === you.where && mf0 !== null && Math.abs(you.x - me.x) < 0.95 && you.stun <= 0 && you.grace <= 0) {
       const dir = you.x >= me.x ? 1 : -1;
       const f = floorOf(me) as Floor;
       const trapBeyond = w.traps.some((t) => t.floor === f && t.seen[this.id] && t.kind !== 'mousetrap' && (t.x - you.x) * dir > 0 && Math.abs(t.x - you.x) < 1.5);
       if (trapBeyond || (g.kind === 'hunt' && you.money > 0)) cmd.shove = true;
-    } else if (g.kind === 'hunt' && me.shoveCd <= 0 && me.where === you.where && me.where !== 's' && Math.abs(you.x - me.x) < 0.95 && you.money > 0 && you.stun <= 0 && you.grace <= 0) {
+    } else if (g.kind === 'hunt' && me.shoveCd <= 0 && me.where === you.where && mf0 !== null && Math.abs(you.x - me.x) < 0.95 && you.money > 0 && you.stun <= 0 && you.grace <= 0) {
       // Even the daft one will scrap for it once there is nothing left to find.
       cmd.shove = true;
     }
@@ -183,9 +234,13 @@ export class Ai {
           break;
         }
         case 'wash':
-        case 'fuse': {
+        case 'fuse':
+        case 'phone':
+        case 'arm':
+        case 'water': {
           const o = w.interactOption(me);
-          if (o && o.kind === g.kind) cmd.interact = true;
+          const want = g.kind === 'phone' ? 'answer' : g.kind === 'water' ? 'stopcock' : g.kind;
+          if (o && o.kind === want) cmd.interact = true;
           else if (!me.action && this.goalAge > 2) this.giveUp(w, g);
           break;
         }
@@ -225,14 +280,20 @@ export class Ai {
         return !me.minging;
       case 'fuse':
         return w.lightsOut > 0 || w.fuseCd > 0;
+      case 'phone':
+        return w.phoneRing <= 0;
+      case 'arm':
+        return !armable(w, g.fixture);
+      case 'water':
+        return w.waterOff !== g.on;
       case 'hunt':
         return false;
     }
   }
 
   private choose(w: World, me: Player, you: Player): Goal {
-    const f: Floor = me.where === 'u' ? 1 : me.where === 'g' ? 0 : this.goal && 'floor' in this.goal ? this.goal.floor : 0;
-    const dist = (bf: Floor, bx: number) => pathDist(f, me.x, bf, bx);
+    const f: Floor = floorOf(me) ?? (this.goal && 'floor' in this.goal ? this.goal.floor : nearFloor(me));
+    const dist = (bf: Floor, bx: number) => pathDist(f, me.x, bf, bx, w.canClimb(me));
     const P = this.prof;
     let best: Goal = { kind: 'hunt' };
     let bestScore = 1;
@@ -246,7 +307,10 @@ export class Ai {
 
     if (me.money >= PINT && !me.minging) return { kind: 'pub' };
 
-    if (me.minging) {
+    if (me.minging && w.waterOff) {
+      // No washing until somebody goes down and turns it back on.
+      consider({ kind: 'water', on: true }, me.money >= PINT * 0.75 ? 500 : 24);
+    } else if (me.minging) {
       const bath = FIXTURES.findIndex((x) => x.id === 'bath');
       const tap = FIXTURES.findIndex((x) => x.id === 'tap');
       const pick = dist(1, FIXTURES[bath].x) < dist(0, FIXTURES[tap].x) ? bath : tap;
@@ -265,8 +329,8 @@ export class Ai {
         // Not the one I saw you rig, and not the one I rigged myself.
         if (w.searched[i] || this.badSpots.has(s.id) || w.spotTrap(s.id)?.seen[this.id]) continue;
         // No point both of us having our hands down the same sofa.
-        if (you.where !== 's' && (you.where === 'u' ? 1 : 0) === s.floor && Math.abs(you.x - s.x) < 1.2 && Math.abs(you.x - s.x) <= dist(s.floor, s.x)) continue;
-        consider({ kind: 'search', spot: i }, 30 - dist(s.floor, s.x) * 1.4 + this.jitter(i, w, 5));
+        if (floorOf(you) === s.floor && Math.abs(you.x - s.x) < 1.2 && Math.abs(you.x - s.x) <= dist(s.floor, s.x)) continue;
+        consider({ kind: 'search', spot: i }, 30 - dist(s.floor, s.x) * 1.4 + this.jitter(i, w, 5) + (i === this.tip ? 25 : 0));
       }
     }
 
@@ -277,7 +341,7 @@ export class Ai {
         // Not a trap: just carry it until something better turns up.
       } else if (held.kind === 'bucket' && held.fill === 'empty' && this.fillPlan(w, me, held) !== 'no') {
         const how = this.wantFill;
-        const options = FIXTURES.map((x, i) => ({ x, i })).filter(({ x }) => (how === 'wee' ? x.kind === 'toilet' : x.kind === 'sink' || x.kind === 'tap' || x.kind === 'bath'));
+        const options = FIXTURES.map((x, i) => ({ x, i })).filter(({ x }) => (how === 'wee' ? x.kind === 'toilet' : !w.waterOff && (x.kind === 'sink' || x.kind === 'tap' || x.kind === 'bath')));
         let pick = -1;
         let pd = 9;
         for (const o of options) {
@@ -317,6 +381,29 @@ export class Ai {
       const d = dist(fx.floor, fx.x);
       if (d < 5) consider({ kind: 'fuse' }, 33 - d * 2);
     }
+
+    // You are nearly there and I am between you and the pub: put something in the road.
+    if (P.disarms && you.money >= PINT * 0.6 && me.money < PINT) {
+      const yf = nearFloor(you);
+      FIXTURES.forEach((fx, i) => {
+        if (!armable(w, i)) return;
+        const d = dist(fx.floor, fx.x);
+        // Only if it can be done before you get there, and you are not stood watching.
+        if (d > 12 || (yf === 0 && you.x > fx.x - 3)) return;
+        consider({ kind: 'arm', fixture: i }, 43 * P.keen - d * 1.2);
+      });
+    }
+
+    // The phone: worth a run if it can be reached before it stops.
+    if (w.phoneRing > 0 && P.notice >= 0.5) {
+      const d = dist(FIXTURES[PHONE].floor, FIXTURES[PHONE].x);
+      if (d / RUN_SPEED < w.phoneRing - 3.5) consider({ kind: 'phone' }, 40 - d * 1.5);
+    }
+    // You stink and I do not: turn the water off and see how you like that.
+    if (P.fuse && you.minging && !me.minging && !w.waterOff) {
+      const d = dist(FIXTURES[STOPCOCK].floor, FIXTURES[STOPCOCK].x);
+      if (d < 16) consider({ kind: 'water', on: false }, 38 - d);
+    }
     return best;
   }
 
@@ -341,9 +428,9 @@ export class Ai {
 
   /** Where to put the thing in hand. */
   private placement(w: World, me: Player, you: Player, held: Item, f: Floor): { floor: Floor; x: number } | null {
-    const yf: Floor = you.where === 'u' ? 1 : 0;
+    const yf = nearFloor(you);
     const far = (fl: Floor, x: number) => fl !== yf || Math.abs(x - you.x) > 2.6;
-    const dist = (bf: Floor, bx: number) => pathDist(f, me.x, bf, bx);
+    const dist = (bf: Floor, bx: number) => pathDist(f, me.x, bf, bx, w.canClimb(me));
     const urgent = you.money >= PINT * 0.6;
 
     if (held.kind === 'bucket' || held.kind === 'nutcracker') {
@@ -395,7 +482,7 @@ export class Ai {
     let best: { floor: Floor; x: number } | null = null;
     let bs = -Infinity;
     const points: { floor: Floor; x: number; bonus: number }[] = [];
-    for (const fl of [0, 1] as Floor[]) for (const x of CHOKE[fl]) points.push({ floor: fl, x, bonus: 0 });
+    for (const fl of [-1, 0, 1] as Floor[]) for (const x of CHOKE[fl]) points.push({ floor: fl, x, bonus: 0 });
     if (held.kind === 'carpet') points.push({ floor: 1, x: STAIR.x1 - 0.25, bonus: this.prof.keen >= 1 ? 9 : 0 });
     if (urgent) points.push({ floor: 0, x: 17.2, bonus: 8 });
     for (const pt of points) {
@@ -433,29 +520,43 @@ export class Ai {
         const fx = FIXTURES.find((x) => x.kind === 'fuse')!;
         return { floor: fx.floor, x: fx.x };
       }
+      case 'phone':
+        return { floor: FIXTURES[PHONE].floor, x: FIXTURES[PHONE].x };
+      case 'arm':
+        return { floor: FIXTURES[g.fixture].floor, x: FIXTURES[g.fixture].x };
+      case 'water':
+        return { floor: FIXTURES[STOPCOCK].floor, x: FIXTURES[STOPCOCK].x };
       case 'hunt':
         // Nothing left to find: go and bother the other one.
-        return { floor: you.where === 'u' ? 1 : 0, x: you.x + (me.x < you.x ? -0.6 : 0.6) };
+        return { floor: nearFloor(you), x: you.x + (me.x < you.x ? -0.6 : 0.6) };
     }
   }
 
-  /** Steer towards a point, taking the stairs if it is on the other floor. Returns true on arrival. */
+  /** Steer towards a point, taking the stairs, the cellar steps or the drainpipe if it is on another floor. Returns true on arrival. */
   private walk(w: World, me: Player, cmd: Cmd, floor: Floor, x: number, tol: number): boolean {
     const pace = this.prof.pace;
-    if (me.where === 's') {
-      cmd.move = floor === 1 ? 1 : -1;
+    const on = linkOf(me);
+    if (on) {
+      // Keep going: up if the target is at the top of this or beyond, down otherwise.
+      const up = floor >= on.hi.floor;
+      cmd.vert = up ? 1 : -1;
+      if (on.on !== 'p') cmd.move = up ? 1 : -1;
       return false;
     }
-    const mf: Floor = me.where === 'u' ? 1 : 0;
+    const mf = floorOf(me)!;
     let tx = x;
     let needStairs = false;
+    let goUp = false;
     if (mf !== floor) {
-      tx = mf === 0 ? STAIR.x0 : STAIR.x1;
+      const r = route(mf, me.x, floor, x, w.canClimb(me));
+      if (!r.link) return false;
+      tx = r.up ? r.link.lo.x : r.link.hi.x;
+      goUp = r.up;
       needStairs = true;
     }
     const dx = tx - me.x;
     if (needStairs && Math.abs(dx) < 0.3) {
-      cmd.vert = mf === 0 ? 1 : -1;
+      cmd.vert = goUp ? 1 : -1;
       // The last step to the stairs is still a step: mind anything known to be lying there.
       cmd.creep = this.shouldCreep(w, me, mf, dx >= 0 ? 1 : -1);
       return false;
@@ -516,6 +617,8 @@ function goalKey(g: Goal): string {
       return `fill${g.item}`;
     case 'wash':
       return `wash${g.fixture}`;
+    case 'arm':
+      return `arm${g.fixture}`;
     default:
       return g.kind;
   }
