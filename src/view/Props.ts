@@ -193,6 +193,7 @@ export function setBucketFill(p: Prop, fill: Fill) {
     // Each bucket owns its liquid colour: one may be water while another is not.
     if (!l.userData.own) {
       l.material = (l.material as THREE.MeshStandardMaterial).clone();
+      l.material.userData.own = true;
       l.userData.own = true;
     }
     (l.material as THREE.MeshStandardMaterial).color.setHex(LIQUID[fill]);
@@ -222,6 +223,22 @@ export function makeCoin(value: number, m: Mats): THREE.Mesh {
   return c;
 }
 
+/**
+ * Free what a prop holds on the graphics card once it is finished with. Materials come from the
+ * shared set and are left alone, apart from the few a prop cloned for itself; the coin shape is
+ * shared too.
+ */
+export function disposeProp(root: THREE.Object3D) {
+  root.removeFromParent();
+  root.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    if (mesh.geometry !== coinGeo) mesh.geometry.dispose();
+    const mat = mesh.material as THREE.Material;
+    if (mat.userData.own) mat.dispose();
+  });
+}
+
 /** A spill on the floor. */
 export function makePuddle(fill: Fill, m: Mats): THREE.Mesh {
   const g = new THREE.CircleGeometry(0.42, 20);
@@ -236,6 +253,7 @@ export function makePuddle(fill: Fill, m: Mats): THREE.Mesh {
   mat.metalness = 0.2;
   mat.polygonOffset = true;
   mat.polygonOffsetFactor = -2;
+  mat.userData.own = true;
   const p = new THREE.Mesh(g, mat);
   p.rotation.x = -Math.PI / 2;
   p.receiveShadow = true;

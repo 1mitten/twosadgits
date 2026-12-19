@@ -312,7 +312,7 @@ export class Director {
       return;
     }
 
-    const name = trapName({ kind: e.kind, fill: e.fill, skin: '' } as Parameters<typeof trapName>[0]);
+    const name = trapName({ kind: e.kind, fill: e.fill, skin: e.skin } as Parameters<typeof trapName>[0]);
     if (own === vic) this.hud.feed(vic === me ? `You walked into your own ${name}.` : `${this.names[vic]} walked into his own ${name}.`, vic === me);
     else if (vic === me) this.hud.feed(own >= 0 ? `${this.names[own]}'s ${name} got you.` : `You went over on a ${name}.`, true);
     else this.hud.feed(own === me ? `${this.names[vic]} walked into your ${name}!` : `${this.names[vic]} went over on a ${name}.`);
@@ -347,6 +347,7 @@ export class Director {
       // You would never otherwise see your best work.
       view.trapCam.x = head.x;
       view.trapCam.y = e.floor * STOREY;
+      view.trapCam.who = vic;
       view.trapCam.on = true;
       this.camUntil = this.clock + 3.0;
     }

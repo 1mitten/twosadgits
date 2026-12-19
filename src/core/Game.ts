@@ -97,14 +97,18 @@ export class Game {
   private async loadImported() {
     try {
       const { loadGltfCharacter } = await import('../view/chars/GltfCharacter');
+      let any = false;
       for (const who of ['kev', 'baz'] as const) {
         const rig = await loadGltfCharacter(who);
         if (!rig) continue;
-        rig.dispose();
         this.imported[who] = true;
+        any = true;
+        // Straight on to whoever is playing that housemate now; the choice may have changed.
+        const i = this.who.indexOf(who);
+        if (i >= 0) this.view.setCharacter(i, rig);
+        else rig.dispose();
       }
-      this.swapImported();
-      if (this.state === 'menu') this.menu();
+      if (any && this.state === 'menu') this.menu();
     } catch {
       // No models, or the loader would not start: the stand-ins are a complete game.
     }
@@ -113,13 +117,17 @@ export class Game {
   private async swapImported() {
     const want = this.who.slice() as [Who, Who];
     if (!want.some((w) => this.imported[w])) return;
-    const { loadGltfCharacter } = await import('../view/chars/GltfCharacter');
-    for (let i = 0; i < 2; i++) {
-      if (!this.imported[want[i]]) continue;
-      const rig = await loadGltfCharacter(want[i]);
-      // The choice may have changed while the file was loading.
-      if (rig && this.who[i] === want[i]) this.view.setCharacter(i, rig);
-      else rig?.dispose();
+    try {
+      const { loadGltfCharacter } = await import('../view/chars/GltfCharacter');
+      for (let i = 0; i < 2; i++) {
+        if (!this.imported[want[i]]) continue;
+        const rig = await loadGltfCharacter(want[i]);
+        // The choice may have changed while the file was loading.
+        if (rig && this.who[i] === want[i]) this.view.setCharacter(i, rig);
+        else rig?.dispose();
+      }
+    } catch {
+      // The stand-ins are already in place.
     }
   }
 
@@ -273,6 +281,16 @@ export class Game {
     if (input.takePause()) {
       if (this.state === 'playing') this.pause();
       else if (this.state === 'paused') this.resume();
+    }
+    // Keys are the game's during a match and the page's (buttons, Tab, Enter) on every screen.
+    input.setPlaying(this.state === 'playing');
+    const nav = input.takeMenu();
+    if (this.state !== 'playing' && this.state !== 'ending') {
+      if (nav.move !== 0) this.hud.menuMove(nav.move);
+      if (nav.accept) {
+        this.audio.unlock();
+        this.hud.menuAccept();
+      }
     }
 
     const paused = this.state === 'paused';

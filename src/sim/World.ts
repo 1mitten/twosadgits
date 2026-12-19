@@ -178,6 +178,8 @@ export type SimEvent =
       kind: TrapKind;
       fill: Fill;
       stunKind: StunKind;
+      /** Which object it was, where a trap has more than one look (broom or rake). */
+      skin: ItemKind | '';
       x: number;
       floor: Floor;
       anchor: string;
@@ -432,7 +434,8 @@ export class World {
         const d = Math.abs(s.x - p.x);
         if (d > REACH || d >= bestD) continue;
         bestD = d;
-        best = { kind: 'search', button: 'interact', label: `Search the ${s.name}`, dur: s.time, ref: i, x: s.x, anchor: s.id };
+        const known = this.spotTrap(s.id)?.seen[p.id];
+        best = { kind: 'search', button: 'interact', label: known ? `Search the ${s.name} (mousetrap in there)` : `Search the ${s.name}`, dur: s.time, ref: i, x: s.x, anchor: s.id };
       }
     }
     if (best) return best;
@@ -453,8 +456,10 @@ export class World {
         case 'sink':
         case 'tap':
         case 'bath':
+          // Stinking matters more than a bucket: the pub will not have you. (Space still fills it.)
+          if (button === 'interact' && fx.kind !== 'sink' && p.minging) return mk('wash', `Wash off the stink (${fx.name})`, 2.5);
           if (emptyBucket) return mk('fill', `Fill the bucket at the ${fx.name}`, 1.5);
-          if (button === 'interact' && fx.kind !== 'sink' && (p.minging || p.wet > 0)) return mk('wash', p.minging ? `Wash off the stink (${fx.name})` : `Rinse off (${fx.name})`, 2.5);
+          if (button === 'interact' && fx.kind !== 'sink' && p.wet > 0) return mk('wash', `Rinse off (${fx.name})`, 2.5);
           break;
         case 'toilet':
           if (emptyBucket && p.bladder >= 1) return mk('wee', 'Wee in the bucket', 3);
@@ -490,18 +495,25 @@ export class World {
     const mk = (label: string, x: number, anchor: string, ref = held.id): Option => ({ kind: 'set', button: 'use', label, dur, ref, x, anchor });
 
     if (held.kind === 'bucket' || held.kind === 'nutcracker') {
+      // The nearest free place wins: the banister is only a pace from the kitchen door.
+      let best: Option | null = null;
+      let bestD = Infinity;
       for (const d of DOORS) {
-        if (!d.trappable || d.floor !== f || Math.abs(d.x - p.x) > 0.75 || this.doorTrap(d.id)) continue;
-        return mk(held.kind === 'bucket' ? `Balance the ${itemLabel(held)} on the ${d.name}` : `Rig the Nutcracker on the ${d.name}`, d.x, d.id);
+        const dist = Math.abs(d.x - p.x);
+        if (!d.trappable || d.floor !== f || dist > 0.75 || dist >= bestD || this.doorTrap(d.id)) continue;
+        bestD = dist;
+        best = mk(held.kind === 'bucket' ? `Balance the ${itemLabel(held)} on the ${d.name}` : `Rig the Nutcracker on the ${d.name}`, d.x, d.id);
       }
       if (held.kind === 'nutcracker') {
         for (const a of ANCHORS) {
-          if (a.floor !== f || Math.abs(a.x - p.x) > 0.8 || this.traps.some((t) => t.anchor === a.id)) continue;
-          return mk(`Rig the Nutcracker on the ${a.name}`, a.x, a.id);
+          const dist = Math.abs(a.x - p.x);
+          if (a.floor !== f || dist > 0.8 || dist >= bestD || this.traps.some((t) => t.anchor === a.id)) continue;
+          bestD = dist;
+          best = mk(`Rig the Nutcracker on the ${a.name}`, a.x, a.id);
         }
-        return null;
+        return best;
       }
-      return this.fixtureOption(p, 'use');
+      return best ?? this.fixtureOption(p, 'use');
     }
 
     if (held.kind === 'mousetrap') {
@@ -599,6 +611,7 @@ export class World {
     }
 
     let forced = false;
+    let mount = false;
     if (p.push > 0) {
       p.push -= DT;
       forced = true;
@@ -608,7 +621,7 @@ export class World {
       if (cmd.drop) this.drop(p);
       if (cmd.shove) this.shove(p);
       this.stepAction(p, cmd);
-      if (!p.action) this.stepMovement(p, cmd);
+      if (!p.action) mount = this.stepMovement(p, cmd);
       else p.creeping = cmd.creep;
     }
 
@@ -618,10 +631,16 @@ export class World {
       this.checkTraps(p, f as Floor, forced);
       if (p.stun <= 0) this.collectCoins(p, f as Floor);
     }
+    // On to the stairs, unless something on the way to the first step put a stop to that.
+    if (mount && p.stun <= 0 && f === floorOf(p)) {
+      p.x = f === 0 ? STAIR.x0 + 0.02 : STAIR.x1 - 0.02;
+      p.where = 's';
+    }
     if (f === 0 && p.stun <= 0) this.checkPub(p);
   }
 
-  private stepMovement(p: Player, cmd: Cmd) {
+  /** Returns true if the player is stepping on to the stairs this step. */
+  private stepMovement(p: Player, cmd: Cmd): boolean {
     p.creeping = cmd.creep;
     const m = Math.max(-1, Math.min(1, cmd.move));
     if (p.where === 's') {
@@ -630,25 +649,26 @@ export class World {
         p.facing = dir > 0 ? 1 : -1;
         this.move(p, dir * STAIR_SPEED * (cmd.creep ? 0.6 : 1) * DT);
       }
-      return;
+      return false;
     }
-    // Step on to the stairs: up from the foot, down from the head.
+    // Step on to the stairs: up from the foot, down from the head. The last half pace to the
+    // first step is still walked, so a tripwire at the banister or a carpet at the top catches
+    // someone taking the stairs as surely as someone walking past them.
     if (cmd.vert > 0 && p.where === 'g' && Math.abs(p.x - STAIR.x0) < 0.6) {
-      p.where = 's';
-      p.x = STAIR.x0 + 0.02;
+      p.x = STAIR.x0;
       p.facing = 1;
-      return;
+      return true;
     }
     if (cmd.vert < 0 && p.where === 'u' && Math.abs(p.x - STAIR.x1) < 0.6) {
-      p.where = 's';
-      p.x = STAIR.x1 - 0.02;
+      p.x = STAIR.x1;
       p.facing = -1;
-      return;
+      return true;
     }
     if (m !== 0) {
       p.facing = m > 0 ? 1 : -1;
       this.move(p, m * (cmd.creep ? CREEP_SPEED : RUN_SPEED * loadFactor(p) * (p.groggy > 0 ? 0.55 : 1)) * DT);
     }
+    return false;
   }
 
   private move(p: Player, dx: number) {
@@ -960,6 +980,7 @@ export class World {
       kind: t.kind,
       fill: t.fill,
       stunKind: stat.as,
+      skin: t.skin,
       x: t.x,
       floor: t.floor,
       anchor: t.anchor,
@@ -1019,6 +1040,8 @@ export class World {
       this.coins.push({ id: this.nextId++, value, x, floor: f, age: 0 });
     }
     p.money -= total;
+    // No longer good for a pint: the next time they are, everyone hears about it again.
+    if (p.money < PINT) p.funded = false;
     this.events.push({ type: 'scatter', p: p.id, total });
     return total;
   }

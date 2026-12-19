@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
-import type { Difficulty } from '../src/sim/Ai';
-import { CLOSING_TIME } from '../src/sim/World';
+import { Ai, type Difficulty } from '../src/sim/Ai';
+import { SPOTS } from '../src/sim/House';
+import { CLOSING_TIME, World, idleCmd } from '../src/sim/World';
 import { runMatch } from './helpers';
 
 test('the same seed plays out the same way', () => {
@@ -53,4 +54,24 @@ test('neither end of the sofa is the lucky one', () => {
     else if (r.winner === 1) seat1++;
   }
   expect(Math.abs(seat0 - seat1) / (seat0 + seat1)).toBeLessThan(0.25);
+});
+
+test('the computer does not put its hand in its own mousetrap', () => {
+  const w = new World(11);
+  w.coins = [];
+  const sofa = SPOTS.findIndex((s) => s.id === 'sofa');
+  // Everything searched but the sofa, and the sofa is the one it rigged itself.
+  w.searched = w.searched.map((_, i) => i !== sofa);
+  for (const it of w.items) it.state = 'gone';
+  w.traps.push({ id: 999, kind: 'mousetrap', owner: 1, x: SPOTS[sofa].x, floor: 0, anchor: 'sofa', fill: 'empty', item: -1, skin: 'mousetrap', seen: [false, true], live: [true, true], ttl: 0 });
+  const ai = new Ai(1, 'git', 11);
+  let snapped = false;
+  for (let i = 0; i < 60 * 30; i++) {
+    w.step([idleCmd(), ai.update(w)]);
+    if (w.events.some((e) => e.type === 'snapped')) snapped = true;
+    ai.observe(w, w.events);
+    w.events = [];
+  }
+  expect(snapped).toBe(false);
+  expect(w.searched[sofa]).toBe(false);
 });

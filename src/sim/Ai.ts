@@ -261,8 +261,9 @@ export class Ai {
 
     if (me.snapped <= 0) {
       for (let i = 0; i < SPOTS.length; i++) {
-        if (w.searched[i] || this.badSpots.has(SPOTS[i].id)) continue;
         const s = SPOTS[i];
+        // Not the one I saw you rig, and not the one I rigged myself.
+        if (w.searched[i] || this.badSpots.has(s.id) || w.spotTrap(s.id)?.seen[this.id]) continue;
         // No point both of us having our hands down the same sofa.
         if (you.where !== 's' && (you.where === 'u' ? 1 : 0) === s.floor && Math.abs(you.x - s.x) < 1.2 && Math.abs(you.x - s.x) <= dist(s.floor, s.x)) continue;
         consider({ kind: 'search', spot: i }, 30 - dist(s.floor, s.x) * 1.4 + this.jitter(i, w, 5));
@@ -455,6 +456,8 @@ export class Ai {
     const dx = tx - me.x;
     if (needStairs && Math.abs(dx) < 0.3) {
       cmd.vert = mf === 0 ? 1 : -1;
+      // The last step to the stairs is still a step: mind anything known to be lying there.
+      cmd.creep = this.shouldCreep(w, me, mf, dx >= 0 ? 1 : -1);
       return false;
     }
     if (!needStairs && Math.abs(dx) <= tol) return true;

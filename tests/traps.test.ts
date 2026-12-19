@@ -348,3 +348,122 @@ describe('fixtures', () => {
     expect(w.binUsed).toBe(true);
   });
 });
+
+describe('getting on the stairs', () => {
+  test('a Nutcracker on the banister catches someone hopping on from a step away', () => {
+    const w = fresh();
+    const [a, b] = w.players;
+    hand(w, a, 'nutcracker');
+    place(a, STAIR.x0 - 0.45);
+    run(w, 4.2, { use: true });
+    expect(w.traps[0].anchor).toBe('banister');
+    place(a, 2);
+    // Just outside the tripwire, but close enough to take the stairs in one press.
+    place(b, STAIR.x0 - 0.55);
+    const ev = run(w, 0.1, {}, { vert: 1 });
+    expect(sprung(ev)[0].stunKind).toBe('nuts');
+    expect(b.where).toBe('g');
+  });
+
+  test('a carpet at the top of the stairs sends someone going down all the way down', () => {
+    const w = fresh();
+    const [a, b] = w.players;
+    hand(w, a, 'carpet');
+    place(a, STAIR.x1 + 0.3, 'u');
+    run(w, 1.2, { use: true });
+    place(a, 2, 'u');
+    run(w, 0.1);
+    place(b, STAIR.x1 + 0.5, 'u');
+    const ev = run(w, 0.1, {}, { vert: -1 });
+    expect(sprung(ev)[0].stunKind).toBe('tumble');
+    expect(b.where).toBe('g');
+  });
+
+  test('creeping on to the stairs spots the trap and carries on up', () => {
+    const w = fresh();
+    const [a, b] = w.players;
+    hand(w, a, 'nutcracker');
+    place(a, STAIR.x0 - 0.45);
+    run(w, 4.2, { use: true });
+    place(a, 2);
+    place(b, STAIR.x0 - 0.55);
+    const ev = run(w, 0.1, {}, { vert: 1, creep: true });
+    expect(sprung(ev).length).toBe(0);
+    expect(ev.some((e) => e.type === 'spotted' && e.p === 1)).toBe(true);
+    expect(b.where).toBe('s');
+    expect(w.traps.length).toBe(1);
+  });
+
+  test('with nothing in the way, one press puts you on the stairs', () => {
+    const w = fresh();
+    const b = w.players[1];
+    place(b, STAIR.x0 + 0.4);
+    run(w, 1 / 60, {}, { vert: 1 });
+    expect(b.where).toBe('s');
+    run(w, 3, {}, { vert: 1 });
+    expect(b.where).toBe('u');
+  });
+});
+
+describe('fixes from review', () => {
+  test('pint money is announced again after it is lost and won back', () => {
+    const w = fresh();
+    const b = w.players[1];
+    const give = (v: number) => w.coins.push({ id: 9000 + w.coins.length, value: v, x: b.x, floor: 0, age: 5 });
+    pay(b, 500);
+    give(100);
+    let ev = run(w, 0.1);
+    expect(ev.filter((e) => e.type === 'funded').length).toBe(1);
+    // A shove shakes a coin out: no longer enough.
+    place(w.players[0], b.x - 0.5);
+    run(w, 0.05, { shove: true });
+    expect(b.money).toBeLessThan(PINT);
+    expect(b.funded).toBe(false);
+    w.coins = [];
+    run(w, 1.5);
+    place(w.players[0], 2);
+    pay(b, 500);
+    give(100);
+    ev = run(w, 0.1);
+    expect(ev.filter((e) => e.type === 'funded').length).toBe(1);
+  });
+
+  test('stinking of wee, the bath washes you even with an empty bucket in hand', () => {
+    const w = fresh();
+    const a = w.players[0];
+    hand(w, a, 'bucket');
+    place(a, 1.2, 'u');
+    a.minging = true;
+    expect(w.interactOption(a)?.kind).toBe('wash');
+    expect(w.useOption(a)?.kind).toBe('fill');
+    run(w, 2.6, { interact: true });
+    expect(a.minging).toBe(false);
+    // Clean again, the same button goes back to filling the bucket.
+    run(w, 0.1);
+    expect(w.interactOption(a)?.kind).toBe('fill');
+  });
+
+  test('the prompt owns up to a mousetrap you know about', () => {
+    const w = fresh();
+    const [a, b] = w.players;
+    const sofa = SPOTS.findIndex((s) => s.id === 'sofa');
+    hand(w, a, 'mousetrap');
+    place(a, SPOTS[sofa].x);
+    run(w, 1.2, { use: true });
+    run(w, 0.1);
+    expect(w.interactOption(a)?.label).toContain('mousetrap in there');
+    place(b, SPOTS[sofa].x);
+    expect(w.interactOption(b)?.label).toBe('Search the sofa cushions');
+  });
+
+  test('a rake is called a rake when it gets someone', () => {
+    const w = fresh();
+    const [a] = w.players;
+    hand(w, a, 'rake');
+    place(a, 7);
+    run(w, 1, { use: true });
+    place(a, 2);
+    const ev = run(w, 1, {}, { move: -1 });
+    expect(sprung(ev)[0].skin).toBe('rake');
+  });
+});

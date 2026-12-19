@@ -46,6 +46,14 @@ export class Input {
   private padStart = false;
   /** Set when a gamepad was the last thing touched, so prompts can show its buttons. */
   usingPad = false;
+  /**
+   * True while a match is being played. Otherwise the keys belong to the page: Enter and Space
+   * press the focused button and Tab moves between them, as on any other web page.
+   */
+  private playing = false;
+  private menuMove = 0;
+  private menuAccept = false;
+  private padPrev = { accept: false, dir: 0 };
 
   constructor(target: Window = window) {
     target.addEventListener('keydown', (e) => {
@@ -55,9 +63,10 @@ export class Input {
       }
       const b = KEYS[e.code];
       if (!b) return;
+      if (!e.repeat) this.anyHit = true;
+      if (!this.playing) return;
       // Stop the page scrolling or tabbing away mid-match.
       e.preventDefault();
-      if (!e.repeat) this.anyHit = true;
       this.pressed.add(e.code);
       this.keys[b] = true;
       this.usingPad = false;
@@ -82,6 +91,16 @@ export class Input {
     this.keys = blank();
   }
 
+  /** Tell the input whether a match is being played (keys are the game's) or a menu is up. */
+  setPlaying(on: boolean) {
+    if (on === this.playing) return;
+    this.playing = on;
+    // Nothing held on one side of the change should still count on the other.
+    this.release();
+    this.menuMove = 0;
+    this.menuAccept = false;
+  }
+
   /** Read the gamepad. Call once a frame. */
   poll() {
     const pads = typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : [];
@@ -96,6 +115,8 @@ export class Input {
     if (!gp) {
       this.pad = blank();
       this.padX = 0;
+      this.padPrev.dir = 0;
+      this.padPrev.accept = false;
       return;
     }
     const down = (i: number) => !!gp.buttons[i] && (gp.buttons[i].pressed || gp.buttons[i].value > 0.4);
@@ -115,6 +136,12 @@ export class Input {
     const start = down(9);
     if (start && !this.padStart) this.pauseHit = true;
     this.padStart = start;
+    // Menus: one move or one press per push of the stick or button.
+    const dir = b.down || b.right || this.padX > 0.5 ? 1 : b.up || b.left || this.padX < -0.5 ? -1 : 0;
+    if (dir !== 0 && this.padPrev.dir === 0) this.menuMove = dir;
+    if (b.interact && !this.padPrev.accept) this.menuAccept = true;
+    this.padPrev.dir = dir;
+    this.padPrev.accept = b.interact;
     if (b.left || b.right || b.up || b.down || b.interact || b.use || b.drop || b.shove || this.padX !== 0) {
       if (!this.usingPad) this.anyHit = true;
       this.usingPad = true;
@@ -140,6 +167,14 @@ export class Input {
       drop: k.drop || p.drop,
       shove: k.shove || p.shove,
     };
+  }
+
+  /** Gamepad steering for the menus: which way to move the highlight, and whether to press it. */
+  takeMenu(): { move: number; accept: boolean } {
+    const out = { move: this.menuMove, accept: this.menuAccept };
+    this.menuMove = 0;
+    this.menuAccept = false;
+    return out;
   }
 
   takePause(): boolean {

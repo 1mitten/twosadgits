@@ -317,8 +317,38 @@ export class Hud {
 
   // ---- screens ------------------------------------------------------------------------------
 
+  /** The buttons of whichever screen is up, in reading order. */
+  private screenButtons(): HTMLButtonElement[] {
+    for (const s of [this.pause, this.end, this.menu]) {
+      if (!s.classList.contains('hidden')) return [...s.querySelectorAll('button')];
+    }
+    return [];
+  }
+
+  /** Move the highlight on the screen that is up (gamepad; the keyboard has Tab). */
+  menuMove(dir: number) {
+    const btns = this.screenButtons();
+    if (btns.length === 0) return;
+    const i = btns.indexOf(document.activeElement as HTMLButtonElement);
+    const next = i < 0 ? 0 : (i + dir + btns.length) % btns.length;
+    // A highlight moved by a gamepad has to show, whatever the browser thinks of focus rings.
+    this.root.classList.add('padnav');
+    btns[next].focus();
+    btns[next].scrollIntoView({ block: 'nearest' });
+  }
+
+  /** Press the highlighted button, or the main one if nothing is highlighted. */
+  menuAccept() {
+    const btns = this.screenButtons();
+    if (btns.length === 0) return;
+    const cur = btns.indexOf(document.activeElement as HTMLButtonElement);
+    (cur >= 0 ? btns[cur] : (btns.find((b) => b.classList.contains('go')) ?? btns[0])).click();
+  }
+
   showMenu(o: Options, models: string, act: MenuActions) {
     const m = this.menu;
+    // Redrawn after every choice: keep the highlight on the button that was just pressed.
+    const was = m.classList.contains('hidden') ? -1 : [...m.querySelectorAll('button')].indexOf(document.activeElement as HTMLButtonElement);
     m.textContent = '';
     m.classList.remove('hidden');
     const p = el('div', 'panel');
@@ -412,7 +442,7 @@ export class Hud {
       o.quality,
       (v) => act.change({ ...o, quality: v }, v !== o.quality),
     );
-    const foot = el('div');
+    const foot = el('div', 'foot');
     const go = el('button', 'go', 'DOWN THE PUB');
     go.type = 'button';
     go.addEventListener('click', () => {
@@ -426,10 +456,12 @@ export class Hud {
       act.change({ ...o, mute: !o.mute }, false);
     });
     foot.append(go, mute);
-    p.appendChild(foot);
     p.appendChild(el('div', 'note', `${models} · A gamepad works too.`));
+    p.appendChild(foot);
     m.appendChild(p);
-    go.focus({ preventScroll: true });
+    const again = was >= 0 ? m.querySelectorAll('button')[was] : null;
+    if (again) again.focus({ preventScroll: true });
+    else go.focus({ preventScroll: true });
   }
 
   hideMenu() {

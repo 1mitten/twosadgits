@@ -14,7 +14,7 @@ import { Lighting } from './env/Lighting';
 import { buildSet, type GameSet } from './env/Set';
 import { Sky } from './env/Sky';
 import { CELL, Particles } from './fx/Particles';
-import { makeCoin, makeProp, makePuddle, setBucketFill, type Prop } from './Props';
+import { disposeProp, makeCoin, makeProp, makePuddle, setBucketFill, type Prop } from './Props';
 import { Renderer } from './Renderer';
 
 export type Surface = 'wood' | 'carpet' | 'tile' | 'grass' | 'stone';
@@ -83,8 +83,11 @@ export class GameView {
   t = 0;
   shot: Shot | null = null;
   overview = false;
-  /** Small second picture, for traps going off somewhere else. */
-  trapCam = { x: 0, y: 0, left: 0, on: false };
+  /**
+   * Small second picture, for traps going off somewhere else. With `who` set it keeps that
+   * player in shot, so someone sent down the stairs does not fall out of the bottom of it.
+   */
+  trapCam = { x: 0, y: 0, left: 0, on: false, who: -1 };
   /** Called with (player, surface, creeping, wet) on each footfall. */
   onStep: (p: number, surface: Surface, creeping: boolean, wet: boolean) => void = () => {};
   dusk = 0;
@@ -126,7 +129,16 @@ export class GameView {
     const old = this.chars[player];
     if (old) {
       this.scene.remove(old.rig.root);
-      old.rig.head.remove(old.bucket);
+      disposeProp(old.bucket);
+      // Anything else riding on the old model (something carried, the pint, an umbrella) comes off
+      // first: the model frees everything under it when it goes, and these are not its to free.
+      for (const iv of this.items.values()) if (iv.prop.root.parent === old.rig.hand) this.props.add(iv.prop.root);
+      if (this.pint && this.pint.parent === old.rig.hand) rig.hand.add(this.pint);
+      for (let i = this.ghosts.length - 1; i >= 0; i--) {
+        if (this.ghosts[i].obj.parent !== old.rig.head) continue;
+        disposeProp(this.ghosts[i].obj);
+        this.ghosts.splice(i, 1);
+      }
       old.rig.dispose();
     }
     const bucket = makeProp('bucket', this.set.mats).root;
@@ -144,12 +156,13 @@ export class GameView {
       yaw: old?.yaw ?? 0,
       speed: 0,
       stride: 0,
-      emote: 'none',
-      emoteT: 0,
-      emoteDur: 0,
+      // A model that finishes loading during an ending takes over the pose, not just the place.
+      emote: old?.emote ?? 'none',
+      emoteT: old?.emoteT ?? 0,
+      emoteDur: old?.emoteDur ?? 0,
       bucket,
       bucketOn: false,
-      staged: null,
+      staged: old?.staged ?? null,
       dripT: 0,
       headPos: new THREE.Vector3(),
     };
@@ -164,16 +177,17 @@ export class GameView {
 
   /** Start of a match: everything back where it was. */
   reset(w: World) {
-    for (const it of this.items.values()) it.prop.root.removeFromParent();
+    // Last match's props are freed, not just unhooked: the game behind the menu restarts for ever.
+    for (const it of this.items.values()) disposeProp(it.prop.root);
     this.items.clear();
     for (const c of this.coins.values()) c.mesh.removeFromParent();
     this.coins.clear();
-    for (const p of this.puddles.values()) p.removeFromParent();
+    for (const p of this.puddles.values()) disposeProp(p);
     this.puddles.clear();
-    for (const g of this.ghosts) g.obj.removeFromParent();
+    for (const g of this.ghosts) disposeProp(g.obj);
     this.ghosts = [];
     this.particles.clear();
-    this.pint?.removeFromParent();
+    if (this.pint) disposeProp(this.pint);
     this.pint = null;
     for (const f of this.set.reg.rummage.values()) f(false);
     w.items.forEach((it, i) => {
@@ -337,7 +351,7 @@ export class GameView {
         g.swing.rotation.z = k < 1 ? lerp(1.25, -0.5, k * k) : -0.5 * Math.cos((g.t - 0.16) * 5) * Math.exp(-(g.t - 0.16) * 1.6);
       }
       if (g.t > g.dur) {
-        g.obj.removeFromParent();
+        disposeProp(g.obj);
         this.ghosts.splice(i, 1);
       }
     }
@@ -648,7 +662,7 @@ export class GameView {
     }
     for (const [id, m] of this.puddles) {
       if (!live.has(id)) {
-        m.removeFromParent();
+        disposeProp(m);
         this.puddles.delete(id);
       }
     }
@@ -769,6 +783,12 @@ export class GameView {
     this.gfx.render(dt);
     const tc = this.trapCam;
     if (!tc.on) return;
+    const sub = tc.who >= 0 ? this.chars[tc.who] : undefined;
+    if (sub) {
+      const k = 1 - Math.exp(-Math.min(dt, 0.1) * 7);
+      tc.x += (sub.x - tc.x) * k;
+      tc.y += (sub.y - tc.y) * k;
+    }
     // The inset: a plain second view straight to the screen, over the finished picture.
     const r = this.gfx.renderer;
     const w = Math.round(this.width * 0.27);
@@ -818,7 +838,7 @@ export class GameView {
   givePint(player: number) {
     const c = this.chars[player];
     if (!c) return;
-    this.pint?.removeFromParent();
+    if (this.pint) disposeProp(this.pint);
     const m = this.set.mats;
     const g = new THREE.Group();
     const beer = new THREE.Mesh(new THREE.CylinderGeometry(0.047, 0.038, 0.13, 14), m.glow(0xd99a2a, 0.35));

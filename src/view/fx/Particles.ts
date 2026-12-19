@@ -239,6 +239,16 @@ export class Particles {
     for (let k = 0; k < b.count; k++) {
       if (this.n >= this.max) return;
       const i = this.n++;
+      // One-frame particles sit just past the live ones. If some are already in for this frame,
+      // the slot about to be taken holds the first of them: move it to the end of the queue.
+      if (this.extra > 0) {
+        const e = i + this.extra;
+        for (let c = 0; c < 3; c++) {
+          this.pos[e * 3 + c] = this.pos[i * 3 + c];
+          this.misc[e * 3 + c] = this.misc[i * 3 + c];
+        }
+        for (let c = 0; c < 4; c++) this.color[e * 4 + c] = this.color[i * 4 + c];
+      }
       const j = b.jitter ?? 0;
       this.pos[i * 3] = at.x + (this.rnd() - 0.5) * j;
       this.pos[i * 3 + 1] = at.y + (this.rnd() - 0.5) * j;
@@ -263,6 +273,9 @@ export class Particles {
       this.color[i * 4] = c.r;
       this.color[i * 4 + 1] = c.g;
       this.color[i * 4 + 2] = c.b;
+      // Size and alpha as they will be at age zero, in case it is drawn before its first update.
+      this.color[i * 4 + 3] = (b.alpha ?? 1) * 0.3;
+      this.misc[i * 3] = this.look[i * 4];
       this.misc[i * 3 + 1] = b.cell;
       this.misc[i * 3 + 2] = b.cell === CELL.star || b.cell === CELL.twinkle ? this.rnd() * 6.28 : 0;
     }
