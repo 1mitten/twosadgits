@@ -59,8 +59,7 @@ export interface Door {
 }
 
 export const DOORS: readonly Door[] = [
-  { id: 'loo', name: 'outside loo door', floor: 0, x: -11.2, trappable: true },
-  { id: 'shed', name: 'shed door', floor: 0, x: -7.4, trappable: true },
+  { id: 'loo', name: 'outside loo door', floor: 0, x: -12.3, trappable: true },
   { id: 'back', name: 'back door', floor: 0, x: 0, trappable: true },
   { id: 'kitchen', name: 'kitchen door', floor: 0, x: 5.5, trappable: true },
   { id: 'lounge', name: 'lounge door', floor: 0, x: 10, trappable: true },
@@ -81,7 +80,7 @@ export interface Spot {
 
 /** Places loose change can be hiding. */
 export const SPOTS: readonly Spot[] = [
-  { id: 'compost', name: 'compost bin', floor: 0, x: -13.3, time: 3.3 },
+  { id: 'compost', name: 'compost bin', floor: 0, x: -11.4, time: 3.3 },
   { id: 'shedshelf', name: 'shed shelf', floor: 0, x: -9.7, time: 2.4 },
   { id: 'toolbox', name: 'toolbox', floor: 0, x: -8.85, time: 2.4 },
   { id: 'wellies', name: 'old wellies', floor: 0, x: -7.95, time: 2.1 },
@@ -132,7 +131,7 @@ export interface Fixture {
 
 /** Things you use where they stand. */
 export const FIXTURES: readonly Fixture[] = [
-  { id: 'outloo', kind: 'toilet', name: 'outside loo', floor: 0, x: -12.0 },
+  { id: 'outloo', kind: 'toilet', name: 'outside loo', floor: 0, x: -13.1 },
   { id: 'tap', kind: 'tap', name: 'garden hose', floor: 0, x: -0.85 },
   { id: 'fridge', kind: 'fridge', name: 'fridge', floor: 0, x: 0.7 },
   { id: 'sink', kind: 'sink', name: 'kitchen sink', floor: 0, x: 2.3 },

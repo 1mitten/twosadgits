@@ -354,7 +354,7 @@ export class Ai {
         let s = -dist(d.floor, d.x) * 0.9;
         if (d.id === 'front') s += urgent ? 14 : 2;
         if (d.id === 'lounge' || d.id === 'kitchen') s += 4;
-        if (d.id === 'loo' || d.id === 'shed') s -= 5;
+        if (d.id === 'loo') s -= 6;
         if (s > bs) {
           bs = s;
           const side = me.x <= d.x ? -0.35 : 0.35;

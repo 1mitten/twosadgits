@@ -282,6 +282,7 @@ export class World {
   /** Filled during step(); the caller reads and clears it. */
   events: SimEvent[] = [];
   private nextId = 1;
+  private tick = 0;
 
   constructor(seed = 1) {
     this.rng = new Rng(seed);
@@ -552,7 +553,10 @@ export class World {
       }
     }
 
-    for (const p of this.players) this.stepPlayer(p, cmds[p.id]);
+    // Take turns at going first, so neither player wins every photo finish for a coin.
+    const first = this.tick++ & 1;
+    this.stepPlayer(this.players[first], cmds[first]);
+    this.stepPlayer(this.players[1 - first], cmds[1 - first]);
 
     if (!this.warned && this.t >= WARN_TIME) {
       this.warned = true;
