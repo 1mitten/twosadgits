@@ -26,8 +26,9 @@ and so does a game with only Kev replaced.
 
 ### Why the current pictures rig badly
 
-The pictures you have show each character mid-stride with a big grin. They are good
-character art and poor input for 3D, for four reasons:
+The pictures you have are in [`art/reference/`](../art/reference): the two original sheets,
+and each view cut out as its own square picture. They show each character mid-stride with a
+big grin. They are good character art and poor input for 3D, for four reasons:
 
 | In the picture | What it does to the model |
 | --- | --- |
@@ -59,38 +60,9 @@ separate square images, each with the figure centred and the same size.
 
 ### Prompts to paste
 
-Give the image generator your existing picture as the reference image, so the character stays
-the same, and use these as the text. Adjust the wording to suit your generator.
-
-Kev:
-
-```text
-Character turnaround reference sheet of the same character as the reference image, unchanged
-design: a stylised, big-nosed, Pixar-like cartoon man with long wavy brown hair, a cream shirt
-with the sleeves rolled up, a loose maroon striped tie, brown trousers with turn-ups and black
-lace-up boots. Three full-body views side by side at the same scale: front view, side view,
-back view. Neutral A-pose in every view: standing straight, arms held away from the body about
-45 degrees below horizontal, fingers slightly spread, legs slightly apart, feet flat, toes
-forward. Neutral relaxed face, mouth closed. Hair falling behind the shoulders, clear of the
-arms. Orthographic, no perspective distortion. Flat even studio lighting, no cast shadows.
-Plain light grey background. Whole body visible from the top of the head to the soles of the
-boots with a margin. No props, no text, no labels.
-```
-
-Baz:
-
-```text
-Character turnaround reference sheet of the same character as the reference image, unchanged
-design: a stylised, big-nosed, Pixar-like cartoon man, bald, with round tortoiseshell glasses
-and stubble, wearing an olive-green hooded puffer jacket over a white T-shirt, dark navy jeans
-with turn-ups and black lace-up boots. Three full-body views side by side at the same scale:
-front view, side view, back view. Neutral A-pose in every view: standing straight, arms held
-away from the body about 45 degrees below horizontal, fingers slightly spread, legs slightly
-apart, feet flat, toes forward. Neutral relaxed face, mouth closed. Hood down, lying flat
-behind the neck. Glasses with solid opaque frames. Orthographic, no perspective distortion.
-Flat even studio lighting, no cast shadows. Plain light grey background. Whole body visible
-from the top of the head to the soles of the boots with a margin. No props, no text, no labels.
-```
+The prompts for both characters, ready to copy, are in [model-prompts.md](model-prompts.md),
+together with the prompts for the later steps. Give the image generator your existing picture
+as the reference image so the character stays the same, and adjust the wording to suit it.
 
 ### Check before you move on
 

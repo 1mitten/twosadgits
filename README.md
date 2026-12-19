@@ -37,6 +37,9 @@ Then open the address it prints.
 A gamepad works too: stick to move, **A** search, **X** set, **B** drop, **Y** shove, a shoulder
 button to creep.
 
+The menus work from the keyboard (`Tab` to move, `Enter` to press) or the gamepad (stick or
+d-pad to move, **A** to press).
+
 ## How it works
 
 - You play one housemate, the computer plays the other. Pick either, and pick how devious he is:
@@ -78,6 +81,9 @@ The two housemates are stand-ins built in code. If `public/characters/kev.glb` a
 `public/characters/baz.glb` exist, the game uses those instead. [docs/characters.md](docs/characters.md)
 explains how to get from a drawing to those files, with a Blender script
 (`tools/blender/pack_character.py`) that does the fiddly part.
+
+The pictures of the two of them are in [`art/reference/`](art/reference), and
+[docs/model-prompts.md](docs/model-prompts.md) has every prompt to paste on one page.
 
 ## Working on it
 
